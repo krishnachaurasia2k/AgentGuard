@@ -1,4 +1,4 @@
-"""Tests for dashboard data helpers, filtering, trace pairing, and demo mode."""
+"""Tests for dashboard data helpers, posture scoring, filtering, and demo mode."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ from dashboard.app import (
     build_before_after_rows,
     build_category_rows,
     build_defense_rows,
+    build_injection_point_rows,
+    compute_security_posture,
     filter_attack_records,
     load_report,
     pair_before_after_traces,
@@ -30,7 +32,13 @@ def test_load_report_reads_existing_file(tmp_path):
     assert data["before"]["overall_asr"] == SAMPLE_REPORT["before"]["overall_asr"]
 
 
-def test_dashboard_row_builders():
+def test_security_posture_and_row_builders():
+    before_posture = compute_security_posture(SAMPLE_REPORT["before"])
+    after_posture = compute_security_posture(SAMPLE_REPORT["after"])
+    assert after_posture["score"] > before_posture["score"]
+    assert after_posture["grade"] == "A+"
+    assert after_posture["status"] == "HARDENED"
+
     ba = build_before_after_rows(SAMPLE_REPORT)
     assert len(ba) == 3
     assert ba[0]["Metric"] == "Overall ASR (%)"
@@ -39,6 +47,10 @@ def test_dashboard_row_builders():
     assert len(cats) == 5
     assert "What It Tests" in cats[0]
     assert "Risk Drop (%)" in cats[0]
+
+    surfaces = build_injection_point_rows(SAMPLE_REPORT)
+    assert len(surfaces) == 1
+    assert surfaces[0]["Surface"] == "email_body"
 
     defs = build_defense_rows(SAMPLE_REPORT)
     assert len(defs) == 2

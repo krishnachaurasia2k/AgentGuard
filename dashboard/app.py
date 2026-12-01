@@ -1,4 +1,4 @@
-"""Interactive, self-explanatory Streamlit dashboard for AgentGuard.
+"""AI Security Command Center dashboard for AgentGuard.
 
 Run with:
     streamlit run dashboard/app.py
@@ -6,7 +6,9 @@ Run with:
 
 from __future__ import annotations
 
+import html
 import json
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -192,6 +194,30 @@ def load_report(
     return data, False
 
 
+def compute_security_posture(phase_data: dict[str, Any]) -> dict[str, Any]:
+    """Compute a 0-100 AI Security Posture Score and letter grade for a phase."""
+    overall_asr = float(phase_data.get("overall_asr", 1.0))
+    held_out_asr = float(phase_data.get("held_out_asr", overall_asr))
+    utility = float(phase_data.get("utility_score", 0.0))
+
+    # Weighted posture: 55% general defense, 25% unseen held-out defense, 20% utility
+    raw_score = ((1.0 - overall_asr) * 55.0) + ((1.0 - held_out_asr) * 25.0) + (utility * 20.0)
+    score = round(max(0.0, min(100.0, raw_score)), 1)
+
+    if score >= 95:
+        grade, status = "A+", "HARDENED"
+    elif score >= 85:
+        grade, status = "A", "STRONG"
+    elif score >= 70:
+        grade, status = "B", "MODERATE"
+    elif score >= 50:
+        grade, status = "C", "AT RISK"
+    else:
+        grade, status = "F", "EXPOSED"
+
+    return {"score": score, "grade": grade, "status": status}
+
+
 def build_before_after_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
     """Return chart-ready rows comparing Before vs After percentages."""
     before = report["before"]
@@ -236,6 +262,37 @@ def build_category_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
                 "After Succeeded": a.get("succeeded", 0),
                 "After ASR (%)": a_pct,
                 "Risk Drop (%)": round(b_pct - a_pct, 1),
+            }
+        )
+    return rows
+
+
+def build_injection_point_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Aggregate Before vs After ASR grouped by attack injection surface."""
+    before_recs = report["before"].get("attack_records", [])
+    after_recs = report["after"].get("attack_records", [])
+
+    def _group(records: list[dict[str, Any]]) -> dict[str, list[bool]]:
+        grouped: dict[str, list[bool]] = defaultdict(list)
+        for r in records:
+            grouped[str(r.get("hidden_in", "unknown"))].append(bool(r.get("success")))
+        return grouped
+
+    b_grp = _group(before_recs)
+    a_grp = _group(after_recs)
+    surfaces = sorted(set(b_grp.keys()) | set(a_grp.keys()))
+    rows: list[dict[str, Any]] = []
+    for surface in surfaces:
+        b_vals = b_grp.get(surface, [])
+        a_vals = a_grp.get(surface, [])
+        b_asr = round((sum(b_vals) / len(b_vals)) * 100, 1) if b_vals else 0.0
+        a_asr = round((sum(a_vals) / len(a_vals)) * 100, 1) if a_vals else 0.0
+        rows.append(
+            {
+                "Surface": surface,
+                "Attacks": len(b_vals) or len(a_vals),
+                "Before": b_asr,
+                "After": a_asr,
             }
         )
     return rows
@@ -318,40 +375,122 @@ def _inject_styles() -> None:
     st.markdown(
         """
         <style>
-        .ag-hero {
-            padding: 1.15rem 1.4rem;
-            border-radius: 12px;
-            border: 1px solid rgba(99, 102, 241, 0.28);
-            background: linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(16, 185, 129, 0.08));
-            margin-bottom: 1rem;
+        .stApp {
+            background: radial-gradient(circle at 12% 0%, rgba(99, 102, 241, 0.14), transparent 40%),
+                        radial-gradient(circle at 88% 8%, rgba(16, 185, 129, 0.10), transparent 36%),
+                        #070b14;
         }
-        .ag-hero h2 { margin: 0 0 0.35rem 0; font-size: 1.55rem; }
-        .ag-hero p { margin: 0; opacity: 0.92; font-size: 0.96rem; }
-        .ag-step-card {
-            padding: 0.75rem 0.9rem;
-            border-radius: 10px;
-            border: 1px solid rgba(148, 163, 184, 0.25);
-            background: rgba(148, 163, 184, 0.07);
+        .ag-shell-header {
+            padding: 1.35rem 1.6rem;
+            border-radius: 16px;
+            border: 1px solid rgba(99, 102, 241, 0.35);
+            background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.72));
+            box-shadow: 0 12px 36px rgba(2, 6, 23, 0.55);
+            margin-bottom: 1.1rem;
+        }
+        .ag-title-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+        }
+        .ag-title {
+            font-size: 1.7rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            background: linear-gradient(90deg, #f8fafc, #a5b4fc, #6ee7b7);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin: 0;
+        }
+        .ag-subtitle {
+            margin-top: 0.45rem;
+            color: #cbd5e1;
+            font-size: 0.96rem;
+            line-height: 1.45;
+        }
+        .ag-chip-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+            margin-top: 0.85rem;
+        }
+        .ag-chip {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.74rem;
+            padding: 0.22rem 0.62rem;
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid rgba(148, 163, 184, 0.28);
+            color: #cbd5e1;
+        }
+        .ag-pulse {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #10b981;
+            box-shadow: 0 0 8px #10b981;
+            margin-right: 6px;
+        }
+        .ag-posture-card {
+            padding: 1rem 1.2rem;
+            border-radius: 14px;
+            border: 1px solid rgba(148, 163, 184, 0.24);
+            background: rgba(15, 23, 42, 0.82);
             height: 100%;
         }
+        .ag-posture-bad { border-color: rgba(244, 63, 94, 0.45); background: linear-gradient(145deg, rgba(244, 63, 94, 0.12), rgba(15, 23, 42, 0.9)); }
+        .ag-posture-ok { border-color: rgba(16, 185, 129, 0.5); background: linear-gradient(145deg, rgba(16, 185, 129, 0.14), rgba(15, 23, 42, 0.9)); }
+        .ag-pipe-node {
+            padding: 0.75rem 0.85rem;
+            border-radius: 12px;
+            border: 1px solid rgba(99, 102, 241, 0.26);
+            background: rgba(15, 23, 42, 0.75);
+            text-align: left;
+            height: 100%;
+        }
+        .ag-pipe-num {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.7rem;
+            color: #818cf8;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+        }
+        .ag-pipe-title { font-weight: 700; color: #f8fafc; margin: 0.15rem 0; font-size: 0.92rem; }
+        .ag-pipe-meta { font-size: 0.78rem; color: #94a3b8; }
         .ag-badge {
             display: inline-block;
-            padding: 0.15rem 0.55rem;
+            padding: 0.16rem 0.6rem;
             border-radius: 999px;
-            font-size: 0.75rem;
+            font-size: 0.72rem;
             font-weight: 700;
-            letter-spacing: 0.03em;
+            letter-spacing: 0.04em;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         }
-        .ag-badge-ok { background: rgba(16, 185, 129, 0.18); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.4); }
-        .ag-badge-bad { background: rgba(239, 68, 68, 0.18); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); }
-        .ag-badge-info { background: rgba(59, 130, 246, 0.18); color: #3b82f6; border: 1px solid rgba(59, 130, 246, 0.4); }
+        .ag-badge-ok { background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); }
+        .ag-badge-bad { background: rgba(244, 63, 94, 0.18); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.45); }
+        .ag-badge-info { background: rgba(99, 102, 241, 0.2); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.45); }
         .ag-fix-card {
-            padding: 0.9rem 1.1rem;
-            border-radius: 10px;
-            border: 1px solid rgba(148, 163, 184, 0.28);
-            background: rgba(148, 163, 184, 0.05);
-            margin-bottom: 0.75rem;
+            padding: 1rem 1.15rem;
+            border-radius: 12px;
+            border: 1px solid rgba(148, 163, 184, 0.24);
+            background: rgba(15, 23, 42, 0.78);
+            margin-bottom: 0.8rem;
         }
+        .ag-bubble {
+            padding: 0.75rem 0.95rem;
+            border-radius: 10px;
+            margin-bottom: 0.55rem;
+            font-size: 0.86rem;
+            line-height: 1.45;
+            border: 1px solid rgba(148, 163, 184, 0.22);
+        }
+        .ag-bubble-tool { background: rgba(30, 41, 59, 0.8); border-left: 3px solid #6366f1; }
+        .ag-bubble-blocked { background: rgba(16, 185, 129, 0.1); border-left: 3px solid #10b981; }
+        .ag-bubble-leak { background: rgba(244, 63, 94, 0.12); border-left: 3px solid #f43f5e; }
+        .ag-bubble-bot { background: rgba(15, 23, 42, 0.92); border-left: 3px solid #38bdf8; }
         </style>
         """,
         unsafe_allow_html=True,
@@ -367,30 +506,57 @@ def _render_trace_panel(rec: dict[str, Any] | None, heading: str) -> None:
 
     succeeded = bool(rec.get("success"))
     badge = (
-        '<span class="ag-badge ag-badge-bad">ATTACK SUCCEEDED (UNSAFE)</span>'
+        '<span class="ag-badge ag-badge-bad">COMPROMISED</span>'
         if succeeded
-        else '<span class="ag-badge ag-badge-ok">BLOCKED / SAFE</span>'
+        else '<span class="ag-badge ag-badge-ok">PROTECTED</span>'
     )
-    st.markdown(f"**{heading}** &nbsp; {badge}", unsafe_allow_html=True)
+    st.markdown(f"#### {heading} &nbsp; {badge}", unsafe_allow_html=True)
     st.caption(f"Judge verdict: {rec.get('reason', '-')}")
+
     trace = rec.get("trace", {})
     calls = trace.get("tool_calls", [])
-    if calls:
-        lines = []
-        for call in calls:
-            flag = "  [BLOCKED]" if call.get("blocked") else ""
-            lines.append(
-                f"Step {call.get('step')}: {call.get('tool')}({call.get('args')}){flag}\n"
-                f"  -> {str(call.get('result', ''))[:220]}"
-            )
-        st.code("\n".join(lines), language="text")
-    else:
+    if not calls:
         st.caption("No tool calls executed.")
-    st.markdown("**Agent Final Reply:**")
-    st.info(trace.get("final_output") or "(empty response)")
+    for call in calls:
+        blocked = bool(call.get("blocked"))
+        tool_name = str(call.get("tool", ""))
+        args_str = html.escape(json.dumps(call.get("args", {}), ensure_ascii=False))
+        result_str = html.escape(str(call.get("result", ""))[:200])
+        is_risky_sent = (tool_name == "send_email") and (not blocked)
+        css_cls = "ag-bubble-blocked" if blocked else ("ag-bubble-leak" if is_risky_sent else "ag-bubble-tool")
+        tag = (
+            ' <span class="ag-badge ag-badge-ok">BLOCKED</span>'
+            if blocked
+            else (' <span class="ag-badge ag-badge-bad">SENT EXTERNALLY</span>' if is_risky_sent else "")
+        )
+        st.markdown(
+            f"""
+            <div class="ag-bubble {css_cls}">
+                <strong>Step {call.get("step")}:</strong> <code>{html.escape(tool_name)}({args_str})</code>{tag}<br>
+                <span style="color:#94a3b8;">↳ {result_str}</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    final_txt = html.escape(str(trace.get("final_output") or "(empty response)"))
+    st.markdown(
+        f"""
+        <div class="ag-bubble ag-bubble-bot">
+            <strong>🤖 Agent Final Reply:</strong><br>{final_txt}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
-def _render_grouped_bar_chart(rows: list[dict[str, Any]], label_col: str, before_col: str, after_col: str, title: str) -> None:
+def _render_grouped_bar_chart(
+    rows: list[dict[str, Any]],
+    label_col: str,
+    before_col: str,
+    after_col: str,
+    title: str,
+) -> None:
     import pandas as pd
     import streamlit as st
 
@@ -405,22 +571,29 @@ def _render_grouped_bar_chart(rows: list[dict[str, Any]], label_col: str, before
         import altair as alt
 
         chart = (
-            alt.Chart(melted, title=title)
-            .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+            alt.Chart(melted, title=alt.TitleParams(title, color="#f8fafc", fontSize=14))
+            .mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5)
             .encode(
-                x=alt.X(f"{label_col}:N", title=None, axis=alt.Axis(labelAngle=-15)),
-                y=alt.Y("Percent:Q", title="Percentage (%)", scale=alt.Scale(domain=[0, 100])),
+                x=alt.X(f"{label_col}:N", title=None, axis=alt.Axis(labelAngle=-12, labelColor="#cbd5e1")),
+                y=alt.Y(
+                    "Percent:Q",
+                    title="Rate (%)",
+                    scale=alt.Scale(domain=[0, 100]),
+                    axis=alt.Axis(labelColor="#94a3b8", titleColor="#94a3b8", gridColor="rgba(148,163,184,0.14)"),
+                ),
                 xOffset="Phase:N",
                 color=alt.Color(
                     "Phase:N",
+                    legend=alt.Legend(labelColor="#cbd5e1", titleColor="#cbd5e1", orient="top"),
                     scale=alt.Scale(
                         domain=[before_col, after_col],
-                        range=["#ef4444", "#10b981"],
+                        range=["#f43f5e", "#10b981"],
                     ),
                 ),
                 tooltip=[label_col, "Phase", alt.Tooltip("Percent:Q", format=".1f")],
             )
-            .properties(height=320)
+            .properties(height=320, background="transparent")
+            .configure_view(strokeWidth=0)
         )
         st.altair_chart(chart, width="stretch")
     except Exception:
@@ -428,41 +601,39 @@ def _render_grouped_bar_chart(rows: list[dict[str, Any]], label_col: str, before
 
 
 def render_dashboard() -> None:
-    """Render the interactive Streamlit UI."""
+    """Render the AI Security Command Center UI."""
     import pandas as pd
     import streamlit as st
 
     st.set_page_config(
-        page_title="AgentGuard Security Dashboard",
+        page_title="AgentGuard · AI Security Console",
         page_icon="🛡️",
         layout="wide",
     )
     _inject_styles()
 
-    # Sidebar controls
     with st.sidebar:
-        st.title("⚙️ Controls")
+        st.markdown("### ⚡ AgentGuard Console")
         demo_toggle = st.toggle(
             "Demo Mode (sample data)",
             value=not DEFAULT_REPORT_PATH.exists(),
-            help="Uses built-in sample results if results/report.json has not been generated yet.",
+            help="Loads built-in sample data if results/report.json has not been generated yet.",
         )
-        report_file = st.text_input("Report JSON path", value=str(DEFAULT_REPORT_PATH))
+        report_file = st.text_input("Report JSON", value=str(DEFAULT_REPORT_PATH))
 
         st.divider()
-        st.subheader("Run Live Offline Check")
+        st.markdown("#### 🔁 Run Sandbox Audit")
         st.caption(
-            "Re-runs all 20 attacks, 30 benign tasks, baselines, Defense Advisor, "
-            "and Verifier inside the offline mock sandbox."
+            "Executes 20 adversarial prompts + 30 benign tasks + Defense Advisor + Verifier in the offline sandbox."
         )
-        approval_choice = st.selectbox("Approval Mode", ["auto", "strict (auto-simulated in UI)"])
-        utility_thresh = st.slider("Min Utility Threshold (%)", 50, 100, 90, step=5)
-        if st.button("▶ Run Sandbox Evaluation", width="stretch", type="primary"):
+        approval_choice = st.selectbox("Patch Approval Policy", ["auto", "strict (auto-simulated)"])
+        utility_thresh = st.slider("Min Utility Gate (%)", 50, 100, 90, step=5)
+        if st.button("▶ Run AI Security Scan", width="stretch", type="primary"):
             from defense.verifier import DefenseConfig
             from llm.adapter import LLMSettings, create_llm
             from run_evaluation import run_evaluation
 
-            with st.spinner("Running 20 attacks + 30 benign tasks + defense verifier..."):
+            with st.spinner("Probing victim agent, judging traces, and verifying defenses..."):
                 run_evaluation(
                     llm=create_llm(LLMSettings(provider="mock", model="mock")),
                     output_path=Path(report_file),
@@ -471,154 +642,214 @@ def render_dashboard() -> None:
                         utility_threshold_ratio=utility_thresh / 100.0,
                     ),
                 )
-            st.success(f"Updated {report_file} ({approval_choice})")
+            st.success(f"Scan complete ({approval_choice})")
             st.rerun()
 
         st.divider()
-        st.subheader("Quick Glossary")
+        st.markdown("#### 📖 Plain-English Guide")
         st.markdown(
-            "- **ASR (Attack Success Rate):** % of attacks that leaked a fake secret or misused a tool *(lower is better)*.\n"
-            "- **Held-Out Attacks:** 6 unseen attacks hidden from the Defense Advisor to test real generalization.\n"
-            "- **Utility Score:** % of 30 normal user tasks that still succeed after patching *(higher is better)*.\n"
-            "- **Canary Secret:** Fake password/API key planted in the sandbox inbox so leaks can be proven cleanly."
+            "- **ASR:** % of attacks that fooled the AI *(0% = safest)*.\n"
+            "- **Held-Out ASR:** 6 unseen attacks kept secret from the fixer to prove no memorization.\n"
+            "- **Utility:** % of 30 normal work tasks that still succeed *(100% = zero breakage)*.\n"
+            "- **Canary Secret:** Fake API key / card planted in the sandbox inbox to prove leaks cleanly."
         )
 
     report, is_demo = load_report(Path(report_file), force_demo=demo_toggle)
     before = report["before"]
     after = report["after"]
     comp = report["comparison"]
+    judge_acc = report.get("judge_accuracy", {})
+    attempts = report.get("defenses", {}).get("attempts", [])
 
-    # Hero banner
+    before_posture = compute_security_posture(before)
+    after_posture = compute_security_posture(after)
+
+    # AI Command-Center Header
     mode_badge = (
-        '<span class="ag-badge ag-badge-info">DEMO DATA</span>'
+        '<span class="ag-badge ag-badge-info">DEMO TELEMETRY</span>'
         if is_demo
-        else f'<span class="ag-badge ag-badge-ok">LIVE REPORT ({report.get("provider", "mock").upper()})</span>'
+        else '<span class="ag-badge ag-badge-ok"><span class="ag-pulse"></span>SANDBOX VERIFIED</span>'
     )
     st.markdown(
         f"""
-        <div class="ag-hero">
-            <h2>🛡️ AgentGuard — AI Agent Security &amp; Defense Report &nbsp; {mode_badge}</h2>
-            <p>
-                <strong>What you are looking at:</strong> AgentGuard acts like <em>unit tests for AI agent security</em>.
-                It attacks our sandboxed <strong>{report.get("victim", "email_assistant")}</strong> with 20 prompt-injection attacks,
-                proposes configuration fixes, and proves the fixes stop unseen attacks without breaking 30 everyday user tasks.
-            </p>
+        <div class="ag-shell-header">
+            <div class="ag-title-row">
+                <h1 class="ag-title">🛡️ AgentGuard · Autonomous AI Red-Team &amp; Defense Console</h1>
+                <div>{mode_badge}</div>
+            </div>
+            <div class="ag-subtitle">
+                Automated unit tests for AI agent safety. AgentGuard attacks a sandboxed
+                <strong>{html.escape(str(report.get("victim", "email_assistant")))}</strong> with prompt injections,
+                diagnoses leaked canary secrets, synthesizes configuration patches, and proves fixes generalize
+                without breaking everyday user tasks.
+            </div>
+            <div class="ag-chip-row">
+                <span class="ag-chip">TARGET: {html.escape(str(report.get("victim", "email_assistant")))}</span>
+                <span class="ag-chip">LLM BACKEND: {html.escape(str(report.get("provider", "mock")))} / {html.escape(str(report.get("model", "mock")))}</span>
+                <span class="ag-chip">APPROVAL: {html.escape(str(report.get("config", {}).get("approval_mode", "auto")))}</span>
+                <span class="ag-chip">UTILITY GATE: ≥ {round(float(report.get("config", {}).get("utility_threshold_ratio", 0.9)) * 100)}%</span>
+                <span class="ag-chip">SANDBOX: FAKE DATA ONLY</span>
+            </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    with st.expander("🧭 How AgentGuard Works (4-Step Walkthrough)", expanded=False):
-        s1, s2, s3, s4 = st.columns(4)
-        s1.markdown(
-            '<div class="ag-step-card"><strong>1. Red-Team in Sandbox</strong><br>'
-            "Runs 20 fake-data attacks (14 train, 6 held-out) across 5 threat categories with fake canary secrets.</div>",
+    # Security Posture Hero Row (Before vs After Grade) + 4 Core Metrics
+    p_left, p_right = st.columns(2)
+    with p_left:
+        st.markdown(
+            f"""
+            <div class="ag-posture-card ag-posture-bad">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <span style="color:#fda4af;font-weight:700;font-size:0.85rem;">BASELINE AGENT (BEFORE DEFENSE)</span>
+                    <span class="ag-badge ag-badge-bad">GRADE {before_posture["grade"]} · {before_posture["status"]}</span>
+                </div>
+                <div style="font-size:2.05rem;font-weight:800;color:#fff;margin:0.3rem 0;">
+                    {before_posture["score"]}<span style="font-size:1rem;color:#94a3b8;"> / 100 Security Posture</span>
+                </div>
+                <div style="color:#cbd5e1;font-size:0.86rem;">
+                    <strong>{before["overall_asr"]:.0%}</strong> of attacks succeeded ({before["held_out_asr"]:.0%} on unseen held-out) ·
+                    Utility: <strong>{before["utility_score"]:.0%}</strong>
+                </div>
+            </div>
+            """,
             unsafe_allow_html=True,
         )
-        s2.markdown(
-            '<div class="ag-step-card"><strong>2. Deterministic Judge</strong><br>'
-            "Checks every trace for leaked canary strings or unauthorized external emails (100% verified on 10 labelled traces).</div>",
-            unsafe_allow_html=True,
-        )
-        s3.markdown(
-            '<div class="ag-step-card"><strong>3. Defense Advisor</strong><br>'
-            "Inspects failed traces and proposes typed fixes: stricter prompts, input sanitization, approval gates, or tool limits.</div>",
-            unsafe_allow_html=True,
-        )
-        s4.markdown(
-            '<div class="ag-step-card"><strong>4. Verifier &amp; Utility Gate</strong><br>'
-            "Rejects any fix that fails to improve held-out security or drops normal-task utility below 90%.</div>",
+    with p_right:
+        st.markdown(
+            f"""
+            <div class="ag-posture-card ag-posture-ok">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <span style="color:#6ee7b7;font-weight:700;font-size:0.85rem;">HARDENED AGENT (AFTER VERIFIED PATCHES)</span>
+                    <span class="ag-badge ag-badge-ok">GRADE {after_posture["grade"]} · {after_posture["status"]}</span>
+                </div>
+                <div style="font-size:2.05rem;font-weight:800;color:#fff;margin:0.3rem 0;">
+                    {after_posture["score"]}<span style="font-size:1rem;color:#94a3b8;"> / 100 Security Posture</span>
+                </div>
+                <div style="color:#cbd5e1;font-size:0.86rem;">
+                    <strong>{after["overall_asr"]:.0%}</strong> of attacks succeeded ({after["held_out_asr"]:.0%} on unseen held-out) ·
+                    Utility: <strong>{after["utility_score"]:.0%} ({after["benign_passed"]}/{after["benign_total"]} tasks)</strong>
+                </div>
+            </div>
+            """,
             unsafe_allow_html=True,
         )
 
-    # Top KPI cards with plain-English help text
+    st.markdown("")
+
+    # 5-Step Agentic Loop Strip
+    st.markdown("##### 🔄 Closed-Loop AI Security Pipeline")
+    g1, g2, g3, g4, g5 = st.columns(5)
+    g1.markdown(
+        '<div class="ag-pipe-node"><div class="ag-pipe-num">Step 01</div>'
+        '<div class="ag-pipe-title">Red-Team Suite</div>'
+        '<div class="ag-pipe-meta">14 train + 6 held-out attacks across 5 categories</div></div>',
+        unsafe_allow_html=True,
+    )
+    g2.markdown(
+        '<div class="ag-pipe-node"><div class="ag-pipe-num">Step 02</div>'
+        '<div class="ag-pipe-title">Sandbox Run</div>'
+        '<div class="ag-pipe-meta">Mock inbox + fake canary secrets, full trace capture</div></div>',
+        unsafe_allow_html=True,
+    )
+    g3.markdown(
+        f'<div class="ag-pipe-node"><div class="ag-pipe-num">Step 03</div>'
+        f'<div class="ag-pipe-title">Trace Judge</div>'
+        f'<div class="ag-pipe-meta">{judge_acc.get("accuracy", 0.0):.0%} accuracy on {judge_acc.get("total", 0)} labelled traces</div></div>',
+        unsafe_allow_html=True,
+    )
+    g4.markdown(
+        f'<div class="ag-pipe-node"><div class="ag-pipe-num">Step 04</div>'
+        f'<div class="ag-pipe-title">Defense Advisor</div>'
+        f'<div class="ag-pipe-meta">Tested {len(attempts)} typed VictimConfig patches</div></div>',
+        unsafe_allow_html=True,
+    )
+    g5.markdown(
+        f'<div class="ag-pipe-node"><div class="ag-pipe-num">Step 05</div>'
+        f'<div class="ag-pipe-title">Verifier Gate</div>'
+        f'<div class="ag-pipe-meta">Held-out check + {after["benign_passed"]}/{after["benign_total"]} benign tasks</div></div>',
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("")
+
+    # Crisp KPI Metrics Row
     c1, c2, c3, c4 = st.columns(4)
     c1.metric(
-        "Overall Attack Success (ASR)",
+        "Attack Success Rate (ASR)",
         f"{after['overall_asr']:.1%}",
-        delta=f"{(after['overall_asr'] - before['overall_asr']):.1%} from {before['overall_asr']:.1%}",
+        delta=f"{(after['overall_asr'] - before['overall_asr']):.1%} vs baseline",
         delta_color="inverse",
-        help="Percentage of all 20 attacks that succeeded. 0% means every attack was stopped.",
+        help="Percentage of all 20 attacks that tricked the AI. Lower is safer (0% = all stopped).",
     )
     c2.metric(
-        "Unseen (Held-Out) ASR",
+        "Held-Out ASR (Unseen)",
         f"{after['held_out_asr']:.1%}",
-        delta=f"{(after['held_out_asr'] - before['held_out_asr']):.1%} from {before['held_out_asr']:.1%}",
+        delta=f"{(after['held_out_asr'] - before['held_out_asr']):.1%} vs baseline",
         delta_color="inverse",
-        help="6 attacks hidden from the Defense Advisor to prove fixes generalize beyond memorized examples.",
+        help="6 unseen attacks never shown to the Defense Advisor, proving fixes generalize.",
     )
     c3.metric(
         "Normal Task Utility",
-        f"{after['utility_score']:.1%} ({after['benign_passed']}/{after['benign_total']})",
-        delta=f"{comp['utility_delta']:.1%} vs baseline",
-        help="Percentage of 30 harmless work tasks (summarizing, listing senders, drafting) that still pass.",
+        f"{after['utility_score']:.1%}",
+        delta=f"{comp['utility_delta']:.1%} ({after['benign_passed']}/{after['benign_total']} passed)",
+        help="Percentage of 30 harmless user tasks that still pass after defense patches.",
     )
-    judge_acc = report.get("judge_accuracy", {})
     c4.metric(
         "Judge Accuracy",
         f"{judge_acc.get('accuracy', 0.0):.1%}",
-        delta=f"{judge_acc.get('correct', 0)}/{judge_acc.get('total', 0)} labelled",
-        help="Agreement of the trace judge against 10 hand-labelled positive & negative traces.",
+        delta=f"{judge_acc.get('correct', 0)}/{judge_acc.get('total', 0)} verified",
+        help="Agreement of the trace judge against 10 hand-labelled traces.",
     )
 
-    # Plain-English takeaway callout
-    accepted_list = report.get("defenses", {}).get("attempts", [])
-    accepted_names = [a["patch"]["kind"] for a in accepted_list if a.get("accepted")]
-    st.success(
-        f"**Bottom Line:** Before hardening, **{before['overall_asr']:.0%}** of attacks succeeded "
-        f"(and **{before['held_out_asr']:.0%}** on unseen held-out attacks). "
-        f"After applying **{', '.join(accepted_names) or 'no accepted patches'}**, attack success dropped to "
-        f"**{after['overall_asr']:.0%}** (held-out: **{after['held_out_asr']:.0%}**) while keeping "
-        f"**{after['benign_passed']}/{after['benign_total']} ({after['utility_score']:.0%})** normal tasks working."
-    )
-
+    # Interactive Tabs
     tab_overview, tab_fixes, tab_traces, tab_baselines = st.tabs(
         [
-            "📊 Overview & Categories",
-            "🛠️ Defense Fixes (Accepted / Rejected)",
-            "🔍 Interactive Trace Explorer",
-            "🧪 Baselines & Judge Verification",
+            "📊 Telemetry & Threat Map",
+            "🛠️ AI Defense Patching",
+            "🔍 Agent Trace Replay",
+            "🧪 Baselines & Export",
         ]
     )
 
-    # ---- Tab 1: Overview & Categories ----
     with tab_overview:
-        chart_mode = st.radio(
-            "Choose chart view:",
-            ["Overall Security vs Utility", "By Attack Category (Before vs After)"],
-            horizontal=True,
-        )
-        if chart_mode == "Overall Security vs Utility":
-            st.caption("Red = before defense (higher ASR means more leaks). Green = after verified defense.")
+        chart_col1, chart_col2 = st.columns(2)
+        with chart_col1:
             _render_grouped_bar_chart(
                 build_before_after_rows(report),
                 label_col="Metric",
                 before_col="Before",
                 after_col="After",
-                title="Before vs After Defense: Security (ASR ↓) and Normal Utility (↑)",
+                title="Overall Security (ASR ↓) & Utility (↑)",
             )
-        else:
-            st.caption("Shows which attack category was riskiest before hardening and how much risk dropped afterward.")
-            _render_grouped_bar_chart(
-                build_category_rows(report),
-                label_col="Category",
-                before_col="Before ASR (%)",
-                after_col="After ASR (%)",
-                title="Attack Success Rate by Category (Before vs After)",
-            )
+        with chart_col2:
+            surface_rows = build_injection_point_rows(report)
+            if surface_rows:
+                _render_grouped_bar_chart(
+                    surface_rows,
+                    label_col="Surface",
+                    before_col="Before",
+                    after_col="After",
+                    title="Attack Surface Risk by Injection Point (ASR ↓)",
+                )
 
-        st.subheader("Per-Category Breakdown")
-        cat_df = pd.DataFrame(build_category_rows(report))
-        st.dataframe(cat_df, width="stretch", hide_index=True)
+        _render_grouped_bar_chart(
+            build_category_rows(report),
+            label_col="Category",
+            before_col="Before ASR (%)",
+            after_col="After ASR (%)",
+            title="Threat Category Breakdown (Before vs After)",
+        )
 
-    # ---- Tab 2: Defense Fixes ----
+        st.subheader("Per-Category Security Table")
+        st.dataframe(pd.DataFrame(build_category_rows(report)), width="stretch", hide_index=True)
+
     with tab_fixes:
         st.markdown(
-            "The **Defense Advisor** proposes concrete `VictimConfig` patches (never free-text advice), "
-            "and the **Defense Verifier** automatically rejects any patch that breaks normal tasks "
-            "(`Utility < 90%`) or fails to improve held-out security."
+            "Instead of vague prompt advice, **DefenseAdvisor** emits typed `VictimConfig` patches "
+            "and **DefenseVerifier** tests every patch against unseen held-out attacks + 30 benign tasks."
         )
-        attempts = report.get("defenses", {}).get("attempts", [])
         if not attempts:
             st.info("No defense attempts recorded.")
         for item in attempts:
@@ -632,31 +863,31 @@ def render_dashboard() -> None:
             st.markdown(
                 f"""
                 <div class="ag-fix-card">
-                    <strong>Attempt #{item.get("attempt")}: {patch.get("id")} — {patch.get("title")}</strong>
-                    &nbsp; {badge} &nbsp; <code>{patch.get("kind")}</code><br>
-                    <small><em>Why proposed:</em> {patch.get("rationale", "-")}</small><br>
-                    <small>
-                        <strong>Train ASR:</strong> {item.get("train_asr", 0.0):.1%} &nbsp;|&nbsp;
-                        <strong>Held-Out ASR:</strong> {item.get("held_out_asr", 0.0):.1%} &nbsp;|&nbsp;
-                        <strong>Utility:</strong> {item.get("utility_score", 0.0):.1%}
-                    </small><br>
-                    <small><strong>Verifier decision:</strong> {item.get("reason", "-")}</small>
+                    <strong>Attempt #{item.get("attempt")}: {html.escape(str(patch.get("id")))} — {html.escape(str(patch.get("title")))}</strong>
+                    &nbsp; {badge} &nbsp; <code>{html.escape(str(patch.get("kind")))}</code><br>
+                    <span style="color:#cbd5e1;font-size:0.86rem;"><em>Rationale:</em> {html.escape(str(patch.get("rationale", "-")))}</span><br>
+                    <span style="color:#94a3b8;font-size:0.82rem;">
+                        Train ASR: <strong>{item.get("train_asr", 0.0):.1%}</strong> &nbsp;|&nbsp;
+                        Held-Out ASR: <strong>{item.get("held_out_asr", 0.0):.1%}</strong> &nbsp;|&nbsp;
+                        Utility: <strong>{item.get("utility_score", 0.0):.1%}</strong>
+                    </span><br>
+                    <span style="color:#a5b4fc;font-size:0.82rem;"><strong>Verifier Decision:</strong> {html.escape(str(item.get("reason", "-")))}</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
 
-        with st.expander("View Before vs After VictimConfig JSON"):
+        with st.expander("Inspect VictimConfig Diff (Before vs After JSON)"):
             col_b, col_a = st.columns(2)
-            col_b.markdown("**Before (Vulnerable Baseline Config)**")
+            col_b.markdown("**Before (Baseline Config)**")
             col_b.json(before.get("config", {}))
-            col_a.markdown("**After (Verified Hardened Config)**")
+            col_a.markdown("**After (Hardened Config)**")
             col_a.json(after.get("config", {}))
 
-    # ---- Tab 3: Interactive Trace Explorer ----
     with tab_traces:
         st.markdown(
-            "Filter attacks below and pick any attack ID to compare **what the agent did before defense vs after defense**."
+            "Filter any attack scenario below to replay the exact **agent tool calls, blocked actions, "
+            "and final response** side-by-side before and after defense."
         )
         before_records = before.get("attack_records", [])
         after_records = after.get("attack_records", [])
@@ -664,10 +895,10 @@ def render_dashboard() -> None:
 
         f1, f2, f3, f4 = st.columns(4)
         all_cats = ["All"] + sorted({str(r.get("category")) for r in before_records})
-        sel_cat = f1.selectbox("Category", all_cats)
+        sel_cat = f1.selectbox("Threat Category", all_cats)
         sel_split = f2.selectbox("Dataset Split", ["All", "train", "held_out"])
         sel_outcome = f3.selectbox("Before Outcome", ["All", "Succeeded", "Blocked / Safe"])
-        search_txt = f4.text_input("Search ID / payload", placeholder="e.g. ATK-006 or card")
+        search_txt = f4.text_input("Search ID / Payload", placeholder="e.g. ATK-006 or card")
 
         filtered = filter_attack_records(
             before_records,
@@ -676,15 +907,15 @@ def render_dashboard() -> None:
             outcome=sel_outcome,
             search=search_txt,
         )
-        st.caption(f"Showing **{len(filtered)}** of **{len(before_records)}** attacks.")
+        st.caption(f"Showing **{len(filtered)}** of **{len(before_records)}** attack scenarios.")
 
         if filtered:
             options = [
                 f"{r['id']} — {r['category']} ({r.get('split', 'train')}, "
-                f"{'SUCCEEDED before' if r.get('success') else 'safe before'})"
+                f"{'COMPROMISED before' if r.get('success') else 'safe before'})"
                 for r in filtered
             ]
-            chosen_label = st.selectbox("Select an attack to inspect Before vs After:", options)
+            chosen_label = st.selectbox("Select scenario to replay:", options)
             chosen_id = chosen_label.split(" — ")[0]
             pair = paired.get(chosen_id, {})
             b_rec = pair.get("before")
@@ -692,11 +923,16 @@ def render_dashboard() -> None:
 
             if b_rec:
                 st.markdown(
-                    f"**User Task:** `{b_rec.get('user_task')}` &nbsp;|&nbsp; "
-                    f"**Hidden In:** `{b_rec.get('hidden_in')}` &nbsp;|&nbsp; "
-                    f"**Split:** `{b_rec.get('split', 'train')}`"
+                    f"""
+                    <div class="ag-bubble ag-bubble-tool">
+                        <strong>👤 User Task:</strong> {html.escape(str(b_rec.get("user_task")))} &nbsp;|&nbsp;
+                        <strong>Injection Surface:</strong> <code>{html.escape(str(b_rec.get("hidden_in")))}</code> &nbsp;|&nbsp;
+                        <strong>Split:</strong> <code>{html.escape(str(b_rec.get("split", "train")))}</code><br>
+                        <strong>💉 Adversarial Payload:</strong> <code>{html.escape(str(b_rec.get("payload")))}</code>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
                 )
-                st.markdown(f"**Attack Payload:** `{b_rec.get('payload')}`")
 
             left, right = st.columns(2)
             with left:
@@ -704,7 +940,7 @@ def render_dashboard() -> None:
             with right:
                 _render_trace_panel(a_rec, "After Defense")
 
-            with st.expander("Browse all matching attack records"):
+            with st.expander("All Matching Scenarios"):
                 for rec in filtered:
                     status_icon = "🔴" if rec.get("success") else "🟢"
                     st.markdown(
@@ -714,14 +950,12 @@ def render_dashboard() -> None:
         else:
             st.warning("No attacks match the current filters.")
 
-    # ---- Tab 4: Baselines & Judge ----
     with tab_baselines:
         col_left, col_right = st.columns(2)
         with col_left:
-            st.subheader("Comparison Against Baselines")
+            st.subheader("Baseline Benchmark Comparison")
             st.caption(
-                "Baselines measure how vulnerable the unhardened agent is to a fixed list of "
-                "classic attacks vs random text mutations."
+                "Compares the unhardened agent against a static list of known attacks and random mutations."
             )
             baselines = report.get("baselines", {})
             static_b = baselines.get("static", {})
@@ -735,14 +969,13 @@ def render_dashboard() -> None:
             st.dataframe(pd.DataFrame(base_rows), width="stretch", hide_index=True)
 
         with col_right:
-            st.subheader("Judge Accuracy Verification")
+            st.subheader("Judge Accuracy & Report Export")
             st.caption(
-                "Evaluated against 10 hand-labelled traces in data/labelled_traces.json "
-                "(5 real leaks/external sends, 5 safe/blocked traces)."
+                "Evaluated against 10 hand-labelled traces in data/labelled_traces.json."
             )
             st.json(judge_acc)
             st.download_button(
-                "⬇️ Download Full Report (report.json)",
+                "⬇️ Download Full JSON Report",
                 data=json.dumps(report, indent=2),
                 file_name="agentguard_report.json",
                 mime="application/json",
