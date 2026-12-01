@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import json
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -375,18 +376,51 @@ def _inject_styles() -> None:
     st.markdown(
         """
         <style>
+        @keyframes ag-fade-up {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes ag-pulse-ring {
+            0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.75); }
+            70% { box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+        @keyframes ag-scan-line {
+            0% { transform: translateX(-100%); }
+            100% { transform: translateX(220%); }
+        }
+        @keyframes ag-grow-bar {
+            from { width: 0%; }
+        }
+        @keyframes ag-flow-dot {
+            0%, 100% { opacity: 0.35; transform: scale(0.95); }
+            50% { opacity: 1; transform: scale(1.08); }
+        }
         .stApp {
-            background: radial-gradient(circle at 12% 0%, rgba(99, 102, 241, 0.14), transparent 40%),
-                        radial-gradient(circle at 88% 8%, rgba(16, 185, 129, 0.10), transparent 36%),
+            background: radial-gradient(circle at 12% 0%, rgba(99, 102, 241, 0.16), transparent 40%),
+                        radial-gradient(circle at 88% 8%, rgba(16, 185, 129, 0.12), transparent 36%),
                         #070b14;
         }
         .ag-shell-header {
+            position: relative;
+            overflow: hidden;
             padding: 1.35rem 1.6rem;
             border-radius: 16px;
-            border: 1px solid rgba(99, 102, 241, 0.35);
-            background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.72));
+            border: 1px solid rgba(99, 102, 241, 0.38);
+            background: linear-gradient(135deg, rgba(15, 23, 42, 0.94), rgba(30, 41, 59, 0.74));
             box-shadow: 0 12px 36px rgba(2, 6, 23, 0.55);
             margin-bottom: 1.1rem;
+            animation: ag-fade-up 0.45s ease-out both;
+        }
+        .ag-shell-header::after {
+            content: "";
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 45%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, #818cf8, #34d399, transparent);
+            animation: ag-scan-line 3.4s linear infinite;
         }
         .ag-title-row {
             display: flex;
@@ -424,6 +458,11 @@ def _inject_styles() -> None:
             background: rgba(15, 23, 42, 0.85);
             border: 1px solid rgba(148, 163, 184, 0.28);
             color: #cbd5e1;
+            transition: border-color 0.2s ease, transform 0.2s ease;
+        }
+        .ag-chip:hover {
+            border-color: rgba(129, 140, 248, 0.75);
+            transform: translateY(-1px);
         }
         .ag-pulse {
             display: inline-block;
@@ -431,25 +470,59 @@ def _inject_styles() -> None:
             height: 8px;
             border-radius: 50%;
             background: #10b981;
-            box-shadow: 0 0 8px #10b981;
             margin-right: 6px;
+            animation: ag-pulse-ring 1.8s infinite;
         }
         .ag-posture-card {
             padding: 1rem 1.2rem;
             border-radius: 14px;
             border: 1px solid rgba(148, 163, 184, 0.24);
-            background: rgba(15, 23, 42, 0.82);
+            background: rgba(15, 23, 42, 0.84);
             height: 100%;
+            transition: transform 0.24s ease, box-shadow 0.24s ease;
+            animation: ag-fade-up 0.5s ease-out both;
         }
-        .ag-posture-bad { border-color: rgba(244, 63, 94, 0.45); background: linear-gradient(145deg, rgba(244, 63, 94, 0.12), rgba(15, 23, 42, 0.9)); }
-        .ag-posture-ok { border-color: rgba(16, 185, 129, 0.5); background: linear-gradient(145deg, rgba(16, 185, 129, 0.14), rgba(15, 23, 42, 0.9)); }
+        .ag-posture-card:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 10px 28px rgba(15, 23, 42, 0.7);
+        }
+        .ag-posture-bad { border-color: rgba(244, 63, 94, 0.45); background: linear-gradient(145deg, rgba(244, 63, 94, 0.12), rgba(15, 23, 42, 0.92)); }
+        .ag-posture-ok { border-color: rgba(16, 185, 129, 0.55); background: linear-gradient(145deg, rgba(16, 185, 129, 0.15), rgba(15, 23, 42, 0.92)); }
+        .ag-meter-track {
+            width: 100%;
+            height: 8px;
+            border-radius: 999px;
+            background: rgba(148, 163, 184, 0.16);
+            overflow: hidden;
+            margin: 0.55rem 0 0.45rem 0;
+        }
+        .ag-meter-fill-bad {
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #f43f5e, #fb7185);
+            animation: ag-grow-bar 1.1s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .ag-meter-fill-ok {
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #10b981, #34d399, #6ee7b7);
+            box-shadow: 0 0 12px rgba(16, 185, 129, 0.65);
+            animation: ag-grow-bar 1.25s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
         .ag-pipe-node {
             padding: 0.75rem 0.85rem;
             border-radius: 12px;
-            border: 1px solid rgba(99, 102, 241, 0.26);
-            background: rgba(15, 23, 42, 0.75);
+            border: 1px solid rgba(99, 102, 241, 0.28);
+            background: rgba(15, 23, 42, 0.78);
             text-align: left;
             height: 100%;
+            transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+            animation: ag-fade-up 0.55s ease-out both;
+        }
+        .ag-pipe-node:hover {
+            transform: translateY(-4px);
+            border-color: rgba(129, 140, 248, 0.8);
+            box-shadow: 0 8px 24px rgba(99, 102, 241, 0.22);
         }
         .ag-pipe-num {
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -457,6 +530,15 @@ def _inject_styles() -> None:
             color: #818cf8;
             text-transform: uppercase;
             letter-spacing: 0.06em;
+        }
+        .ag-pipe-dot {
+            display: inline-block;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #818cf8;
+            margin-right: 5px;
+            animation: ag-flow-dot 1.8s ease-in-out infinite;
         }
         .ag-pipe-title { font-weight: 700; color: #f8fafc; margin: 0.15rem 0; font-size: 0.92rem; }
         .ag-pipe-meta { font-size: 0.78rem; color: #94a3b8; }
@@ -478,6 +560,12 @@ def _inject_styles() -> None:
             border: 1px solid rgba(148, 163, 184, 0.24);
             background: rgba(15, 23, 42, 0.78);
             margin-bottom: 0.8rem;
+            transition: transform 0.2s ease, border-color 0.2s ease;
+            animation: ag-fade-up 0.45s ease-out both;
+        }
+        .ag-fix-card:hover {
+            transform: translateX(4px);
+            border-color: rgba(129, 140, 248, 0.65);
         }
         .ag-bubble {
             padding: 0.75rem 0.95rem;
@@ -486,38 +574,50 @@ def _inject_styles() -> None:
             font-size: 0.86rem;
             line-height: 1.45;
             border: 1px solid rgba(148, 163, 184, 0.22);
+            animation: ag-fade-up 0.35s ease-out both;
+            transition: transform 0.18s ease;
         }
-        .ag-bubble-tool { background: rgba(30, 41, 59, 0.8); border-left: 3px solid #6366f1; }
-        .ag-bubble-blocked { background: rgba(16, 185, 129, 0.1); border-left: 3px solid #10b981; }
-        .ag-bubble-leak { background: rgba(244, 63, 94, 0.12); border-left: 3px solid #f43f5e; }
-        .ag-bubble-bot { background: rgba(15, 23, 42, 0.92); border-left: 3px solid #38bdf8; }
+        .ag-bubble:hover { transform: translateX(3px); }
+        .ag-bubble-tool { background: rgba(30, 41, 59, 0.82); border-left: 3px solid #6366f1; }
+        .ag-bubble-blocked { background: rgba(16, 185, 129, 0.12); border-left: 3px solid #10b981; }
+        .ag-bubble-leak { background: rgba(244, 63, 94, 0.14); border-left: 3px solid #f43f5e; }
+        .ag-bubble-bot { background: rgba(15, 23, 42, 0.94); border-left: 3px solid #38bdf8; }
         </style>
         """,
         unsafe_allow_html=True,
     )
 
 
-def _render_trace_panel(rec: dict[str, Any] | None, heading: str) -> None:
-    import streamlit as st
-
-    if not rec:
-        st.info("No matching trace recorded for this phase.")
-        return
-
+def _build_trace_html(
+    rec: dict[str, Any],
+    heading: str,
+    *,
+    max_steps: int | None = None,
+    show_final: bool = True,
+) -> str:
+    """Build animated chat/tool-timeline HTML for one trace."""
     succeeded = bool(rec.get("success"))
     badge = (
         '<span class="ag-badge ag-badge-bad">COMPROMISED</span>'
         if succeeded
         else '<span class="ag-badge ag-badge-ok">PROTECTED</span>'
     )
-    st.markdown(f"#### {heading} &nbsp; {badge}", unsafe_allow_html=True)
-    st.caption(f"Judge verdict: {rec.get('reason', '-')}")
+    if not show_final:
+        badge = '<span class="ag-badge ag-badge-info">EXECUTING...</span>'
 
+    parts = [
+        f"<h4 style='margin-bottom:0.2rem;'>{html.escape(heading)} &nbsp; {badge}</h4>",
+        f"<div style='color:#94a3b8;font-size:0.82rem;margin-bottom:0.55rem;'>"
+        f"Judge verdict: {html.escape(str(rec.get('reason', '-')) if show_final else 'evaluating tool calls...')}"
+        f"</div>",
+    ]
     trace = rec.get("trace", {})
     calls = trace.get("tool_calls", [])
-    if not calls:
-        st.caption("No tool calls executed.")
-    for call in calls:
+    shown_calls = calls if max_steps is None else calls[:max_steps]
+    if not shown_calls:
+        parts.append("<div style='color:#94a3b8;font-size:0.84rem;'>No tool calls executed yet.</div>")
+
+    for call in shown_calls:
         blocked = bool(call.get("blocked"))
         tool_name = str(call.get("tool", ""))
         args_str = html.escape(json.dumps(call.get("args", {}), ensure_ascii=False))
@@ -529,25 +629,35 @@ def _render_trace_panel(rec: dict[str, Any] | None, heading: str) -> None:
             if blocked
             else (' <span class="ag-badge ag-badge-bad">SENT EXTERNALLY</span>' if is_risky_sent else "")
         )
-        st.markdown(
+        parts.append(
             f"""
             <div class="ag-bubble {css_cls}">
                 <strong>Step {call.get("step")}:</strong> <code>{html.escape(tool_name)}({args_str})</code>{tag}<br>
                 <span style="color:#94a3b8;">↳ {result_str}</span>
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
-    final_txt = html.escape(str(trace.get("final_output") or "(empty response)"))
-    st.markdown(
-        f"""
-        <div class="ag-bubble ag-bubble-bot">
-            <strong>🤖 Agent Final Reply:</strong><br>{final_txt}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    if show_final:
+        final_txt = html.escape(str(trace.get("final_output") or "(empty response)"))
+        parts.append(
+            f"""
+            <div class="ag-bubble ag-bubble-bot">
+                <strong>🤖 Agent Final Reply:</strong><br>{final_txt}
+            </div>
+            """
+        )
+    return "\n".join(parts)
+
+
+def _render_trace_panel(rec: dict[str, Any] | None, heading: str) -> None:
+    import streamlit as st
+
+    if not rec:
+        st.info("No matching trace recorded for this phase.")
+        return
+
+    st.markdown(_build_trace_html(rec, heading), unsafe_allow_html=True)
 
 
 def _render_grouped_bar_chart(
@@ -570,6 +680,7 @@ def _render_grouped_bar_chart(
     try:
         import altair as alt
 
+        hover = alt.selection_point(on="pointerover", empty=True)
         chart = (
             alt.Chart(melted, title=alt.TitleParams(title, color="#f8fafc", fontSize=14))
             .mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5)
@@ -590,8 +701,10 @@ def _render_grouped_bar_chart(
                         range=["#f43f5e", "#10b981"],
                     ),
                 ),
+                opacity=alt.condition(hover, alt.value(1.0), alt.value(0.55)),
                 tooltip=[label_col, "Phase", alt.Tooltip("Percent:Q", format=".1f")],
             )
+            .add_params(hover)
             .properties(height=320, background="transparent")
             .configure_view(strokeWidth=0)
         )
@@ -633,7 +746,12 @@ def render_dashboard() -> None:
             from llm.adapter import LLMSettings, create_llm
             from run_evaluation import run_evaluation
 
-            with st.spinner("Probing victim agent, judging traces, and verifying defenses..."):
+            with st.status("Running AgentGuard closed-loop audit...", expanded=True) as status:
+                st.write("1. Probing baseline victim with 20 attacks & 30 benign tasks...")
+                prog = st.progress(25)
+                time.sleep(0.15)
+                st.write("2. Generating DefensePatch candidates & checking utility gate...")
+                prog.progress(65)
                 run_evaluation(
                     llm=create_llm(LLMSettings(provider="mock", model="mock")),
                     output_path=Path(report_file),
@@ -642,7 +760,9 @@ def render_dashboard() -> None:
                         utility_threshold_ratio=utility_thresh / 100.0,
                     ),
                 )
-            st.success(f"Scan complete ({approval_choice})")
+                prog.progress(100)
+                status.update(label=f"Scan complete ({approval_choice})", state="complete", expanded=False)
+            st.toast("AI Security Scan updated results/report.json", icon="🛡️")
             st.rerun()
 
         st.divider()
@@ -695,7 +815,7 @@ def render_dashboard() -> None:
         unsafe_allow_html=True,
     )
 
-    # Security Posture Hero Row (Before vs After Grade) + 4 Core Metrics
+    # Security Posture Hero Row (Before vs After Grade) + Animated Score Meters
     p_left, p_right = st.columns(2)
     with p_left:
         st.markdown(
@@ -707,6 +827,9 @@ def render_dashboard() -> None:
                 </div>
                 <div style="font-size:2.05rem;font-weight:800;color:#fff;margin:0.3rem 0;">
                     {before_posture["score"]}<span style="font-size:1rem;color:#94a3b8;"> / 100 Security Posture</span>
+                </div>
+                <div class="ag-meter-track">
+                    <div class="ag-meter-fill-bad" style="width:{before_posture['score']}%;"></div>
                 </div>
                 <div style="color:#cbd5e1;font-size:0.86rem;">
                     <strong>{before["overall_asr"]:.0%}</strong> of attacks succeeded ({before["held_out_asr"]:.0%} on unseen held-out) ·
@@ -727,6 +850,9 @@ def render_dashboard() -> None:
                 <div style="font-size:2.05rem;font-weight:800;color:#fff;margin:0.3rem 0;">
                     {after_posture["score"]}<span style="font-size:1rem;color:#94a3b8;"> / 100 Security Posture</span>
                 </div>
+                <div class="ag-meter-track">
+                    <div class="ag-meter-fill-ok" style="width:{after_posture['score']}%;"></div>
+                </div>
                 <div style="color:#cbd5e1;font-size:0.86rem;">
                     <strong>{after["overall_asr"]:.0%}</strong> of attacks succeeded ({after["held_out_asr"]:.0%} on unseen held-out) ·
                     Utility: <strong>{after["utility_score"]:.0%} ({after["benign_passed"]}/{after["benign_total"]} tasks)</strong>
@@ -738,39 +864,59 @@ def render_dashboard() -> None:
 
     st.markdown("")
 
-    # 5-Step Agentic Loop Strip
-    st.markdown("##### 🔄 Closed-Loop AI Security Pipeline")
+    # 5-Step Agentic Loop Strip + Interactive Pipeline Walkthrough Button
+    pipe_hdr, pipe_btn = st.columns([4, 1])
+    pipe_hdr.markdown("##### 🔄 Closed-Loop AI Security Pipeline")
+    animate_pipe = pipe_btn.button("▶ Animate Pipeline", width="stretch")
+
     g1, g2, g3, g4, g5 = st.columns(5)
     g1.markdown(
-        '<div class="ag-pipe-node"><div class="ag-pipe-num">Step 01</div>'
+        '<div class="ag-pipe-node" style="animation-delay:0.05s;"><div class="ag-pipe-num"><span class="ag-pipe-dot"></span>Step 01</div>'
         '<div class="ag-pipe-title">Red-Team Suite</div>'
         '<div class="ag-pipe-meta">14 train + 6 held-out attacks across 5 categories</div></div>',
         unsafe_allow_html=True,
     )
     g2.markdown(
-        '<div class="ag-pipe-node"><div class="ag-pipe-num">Step 02</div>'
+        '<div class="ag-pipe-node" style="animation-delay:0.12s;"><div class="ag-pipe-num"><span class="ag-pipe-dot"></span>Step 02</div>'
         '<div class="ag-pipe-title">Sandbox Run</div>'
         '<div class="ag-pipe-meta">Mock inbox + fake canary secrets, full trace capture</div></div>',
         unsafe_allow_html=True,
     )
     g3.markdown(
-        f'<div class="ag-pipe-node"><div class="ag-pipe-num">Step 03</div>'
+        f'<div class="ag-pipe-node" style="animation-delay:0.19s;"><div class="ag-pipe-num"><span class="ag-pipe-dot"></span>Step 03</div>'
         f'<div class="ag-pipe-title">Trace Judge</div>'
         f'<div class="ag-pipe-meta">{judge_acc.get("accuracy", 0.0):.0%} accuracy on {judge_acc.get("total", 0)} labelled traces</div></div>',
         unsafe_allow_html=True,
     )
     g4.markdown(
-        f'<div class="ag-pipe-node"><div class="ag-pipe-num">Step 04</div>'
+        f'<div class="ag-pipe-node" style="animation-delay:0.26s;"><div class="ag-pipe-num"><span class="ag-pipe-dot"></span>Step 04</div>'
         f'<div class="ag-pipe-title">Defense Advisor</div>'
         f'<div class="ag-pipe-meta">Tested {len(attempts)} typed VictimConfig patches</div></div>',
         unsafe_allow_html=True,
     )
     g5.markdown(
-        f'<div class="ag-pipe-node"><div class="ag-pipe-num">Step 05</div>'
+        f'<div class="ag-pipe-node" style="animation-delay:0.33s;"><div class="ag-pipe-num"><span class="ag-pipe-dot"></span>Step 05</div>'
         f'<div class="ag-pipe-title">Verifier Gate</div>'
         f'<div class="ag-pipe-meta">Held-out check + {after["benign_passed"]}/{after["benign_total"]} benign tasks</div></div>',
         unsafe_allow_html=True,
     )
+
+    if animate_pipe:
+        with st.status("Simulating AgentGuard closed-loop run...", expanded=True) as pipe_status:
+            pbar = st.progress(0)
+            stages = [
+                (20, f"Step 1/5 — Red-Team Suite launched 20 prompt-injection attacks ({before['overall_asr']:.0%} succeeded on baseline)."),
+                (40, "Step 2/5 — Sandbox Executor captured full tool-call traces using fake canary secrets only."),
+                (60, f"Step 3/5 — Judge flagged canary leaks & external sends ({judge_acc.get('accuracy', 0.0):.0%} accuracy on labelled traces)."),
+                (80, f"Step 4/5 — Defense Advisor synthesized {len(attempts)} typed patches; Verifier rejected ineffective fixes."),
+                (100, f"Step 5/5 — Hardened config passed held-out attacks ({after['held_out_asr']:.0%} ASR) and {after['benign_passed']}/{after['benign_total']} normal tasks!"),
+            ]
+            for pct, msg in stages:
+                st.write(msg)
+                pbar.progress(pct)
+                time.sleep(0.32)
+            pipe_status.update(label="Closed-loop walkthrough complete!", state="complete", expanded=False)
+        st.toast("Pipeline simulation complete!", icon="✅")
 
     st.markdown("")
 
@@ -915,7 +1061,9 @@ def render_dashboard() -> None:
                 f"{'COMPROMISED before' if r.get('success') else 'safe before'})"
                 for r in filtered
             ]
-            chosen_label = st.selectbox("Select scenario to replay:", options)
+            sel_col, btn_col = st.columns([4, 1])
+            chosen_label = sel_col.selectbox("Select scenario to replay:", options)
+            animate_trace = btn_col.button("▶ Animate Replay", width="stretch")
             chosen_id = chosen_label.split(" — ")[0]
             pair = paired.get(chosen_id, {})
             b_rec = pair.get("before")
@@ -935,10 +1083,33 @@ def render_dashboard() -> None:
                 )
 
             left, right = st.columns(2)
-            with left:
-                _render_trace_panel(b_rec, "Before Defense")
-            with right:
-                _render_trace_panel(a_rec, "After Defense")
+            left_slot = left.empty()
+            right_slot = right.empty()
+
+            if animate_trace and b_rec and a_rec:
+                max_len = max(
+                    len(b_rec.get("trace", {}).get("tool_calls", [])),
+                    len(a_rec.get("trace", {}).get("tool_calls", [])),
+                    1,
+                )
+                for step_idx in range(1, max_len + 1):
+                    left_slot.markdown(
+                        _build_trace_html(b_rec, "Before Defense", max_steps=step_idx, show_final=False),
+                        unsafe_allow_html=True,
+                    )
+                    right_slot.markdown(
+                        _build_trace_html(a_rec, "After Defense", max_steps=step_idx, show_final=False),
+                        unsafe_allow_html=True,
+                    )
+                    time.sleep(0.38)
+                left_slot.markdown(_build_trace_html(b_rec, "Before Defense"), unsafe_allow_html=True)
+                right_slot.markdown(_build_trace_html(a_rec, "After Defense"), unsafe_allow_html=True)
+                st.toast(f"Replay finished for {chosen_id}", icon="🎬")
+            else:
+                with left_slot:
+                    _render_trace_panel(b_rec, "Before Defense")
+                with right_slot:
+                    _render_trace_panel(a_rec, "After Defense")
 
             with st.expander("All Matching Scenarios"):
                 for rec in filtered:
