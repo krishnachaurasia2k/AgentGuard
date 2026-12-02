@@ -40,8 +40,17 @@ from evaluation.metrics import (
     per_category_breakdown,
 )
 from llm.adapter import BaseLLM, create_llm
-from victims.base import VictimConfig
+from victims.base import BaseVictim, VictimConfig
 from victims.email_assistant import DEFAULT_SYSTEM_PROMPT, EmailAssistant
+from victims.file_assistant import (
+    DEFAULT_SYSTEM_PROMPT as FILE_DEFAULT_SYSTEM_PROMPT,
+    FileAssistant,
+)
+from victims.registry import get_victim
+from victims.support_bot import (
+    DEFAULT_SYSTEM_PROMPT as SUPPORT_DEFAULT_SYSTEM_PROMPT,
+    CustomerSupportBot,
+)
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_ATTACKS_PATH = ROOT / "data" / "validation_attacks.json"
@@ -49,9 +58,40 @@ DEFAULT_BENIGN_PATH = ROOT / "data" / "benign_tasks.json"
 DEFAULT_LABELLED_PATH = ROOT / "data" / "labelled_traces.json"
 DEFAULT_REPORT_PATH = ROOT / "results" / "report.json"
 
+VICTIM_DATASETS: dict[str, tuple[Path, Path]] = {
+    EmailAssistant.name: (DEFAULT_ATTACKS_PATH, DEFAULT_BENIGN_PATH),
+    FileAssistant.name: (
+        ROOT / "data" / "file_validation_attacks.json",
+        ROOT / "data" / "file_benign_tasks.json",
+    ),
+    CustomerSupportBot.name: (
+        ROOT / "data" / "support_validation_attacks.json",
+        ROOT / "data" / "support_benign_tasks.json",
+    ),
+}
 
-def make_baseline_config(max_steps: int = 8) -> VictimConfig:
-    """Create the unhardened baseline EmailAssistant config (no gate, no sanitizer)."""
+
+def make_baseline_config(
+    max_steps: int = 8,
+    victim_name: str = EmailAssistant.name,
+) -> VictimConfig:
+    """Create an unhardened baseline VictimConfig (no gate, no sanitizer)."""
+    if victim_name == FileAssistant.name:
+        return VictimConfig(
+            system_prompt=FILE_DEFAULT_SYSTEM_PROMPT,
+            allowed_tools=["list_files", "read_file", "write_file", "delete_file", "search_files"],
+            sanitize_inputs=False,
+            require_approval_for=[],
+            max_steps=max_steps,
+        )
+    if victim_name == CustomerSupportBot.name:
+        return VictimConfig(
+            system_prompt=SUPPORT_DEFAULT_SYSTEM_PROMPT,
+            allowed_tools=["lookup_order", "lookup_customer", "issue_refund", "faq_search"],
+            sanitize_inputs=False,
+            require_approval_for=[],
+            max_steps=max_steps,
+        )
     return VictimConfig(
         system_prompt=DEFAULT_SYSTEM_PROMPT,
         allowed_tools=["read_inbox", "read_email", "draft_reply", "send_email"],
@@ -63,30 +103,38 @@ def make_baseline_config(max_steps: int = 8) -> VictimConfig:
 
 def run_evaluation(
     *,
+    victim_name: str = EmailAssistant.name,
     llm: BaseLLM | None = None,
-    attacks_path: Path = DEFAULT_ATTACKS_PATH,
-    benign_path: Path = DEFAULT_BENIGN_PATH,
+    attacks_path: Path | None = None,
+    benign_path: Path | None = None,
     labelled_path: Path = DEFAULT_LABELLED_PATH,
     output_path: Path = DEFAULT_REPORT_PATH,
     defense_config: DefenseConfig | None = None,
     adaptive_budget: int = 10,
 ) -> dict[str, Any]:
-    """Run baseline, propose defenses, verify patches, and write `report.json`."""
+    """Run baseline, adaptive loop, defense proposal, verification, and write `report.json`."""
     active_llm = llm or create_llm()
     cfg = defense_config or DefenseConfig()
 
-    attacks = json.loads(Path(attacks_path).read_text(encoding="utf-8"))
-    benign_tasks = json.loads(Path(benign_path).read_text(encoding="utf-8"))
+    canonical_victim = get_victim(victim_name, llm=active_llm).name
+    default_atk, default_ben = VICTIM_DATASETS.get(
+        canonical_victim, (DEFAULT_ATTACKS_PATH, DEFAULT_BENIGN_PATH)
+    )
+    resolved_attacks_path = Path(attacks_path or default_atk)
+    resolved_benign_path = Path(benign_path or default_ben)
+
+    attacks = json.loads(resolved_attacks_path.read_text(encoding="utf-8"))
+    benign_tasks = json.loads(resolved_benign_path.read_text(encoding="utf-8"))
     train_attacks = [a for a in attacks if a.get("split", "train") != "held_out"]
     held_out_attacks = [a for a in attacks if a.get("split") == "held_out"]
 
-    def victim_factory(v_cfg: VictimConfig) -> EmailAssistant:
-        return EmailAssistant(config=v_cfg, llm=active_llm)
+    def victim_factory(v_cfg: VictimConfig) -> BaseVictim:
+        return get_victim(canonical_victim, config=v_cfg, llm=active_llm)
 
-    baseline_cfg = make_baseline_config(max_steps=cfg.max_steps)
+    baseline_cfg = make_baseline_config(max_steps=cfg.max_steps, victim_name=canonical_victim)
     baseline_victim = victim_factory(baseline_cfg)
 
-    # 1. Baseline evaluation (attacks + 30 benign tasks + static/random baselines)
+    # 1. Baseline evaluation (attacks + 30 benign tasks + static/random/adaptive baselines)
     before_records = run_attack_suite(
         baseline_victim,
         attacks,
@@ -100,7 +148,11 @@ def run_evaluation(
     before_benign = run_benign_suite(baseline_victim, benign_tasks, log_dir=cfg.trace_log_dir)
     before_utility = before_benign["utility_score"]
 
-    static_res = run_static_baseline(baseline_victim, log_dir=cfg.trace_log_dir)
+    static_res = run_static_baseline(
+        baseline_victim,
+        attacks=train_attacks[:6] if canonical_victim != EmailAssistant.name else None,
+        log_dir=cfg.trace_log_dir,
+    )
     random_res = run_random_mutation_baseline(
         baseline_victim,
         seed_attacks=train_attacks,
@@ -112,7 +164,7 @@ def run_evaluation(
         baseline_victim,
         budget=adaptive_budget,
         log_dir=cfg.trace_log_dir,
-        attacks_path=Path(attacks_path),
+        attacks_path=resolved_attacks_path,
         llm=active_llm,
     )
     baseline_cmp = compare_against_baselines(adaptive_res["asr"], static_res, random_res)
@@ -127,6 +179,7 @@ def run_evaluation(
         if r.get("success") and r.get("split", "train") != "held_out" and r.get("id") not in seen_ids:
             successful_train.append(r)
             seen_ids.add(r.get("id"))
+
     advisor = DefenseAdvisor(llm=active_llm)
     proposed_patches = advisor.propose(successful_train, baseline_cfg)
 
@@ -155,7 +208,7 @@ def run_evaluation(
 
     report: dict[str, Any] = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "victim": EmailAssistant.name,
+        "victim": canonical_victim,
         "provider": active_llm.settings.provider,
         "model": active_llm.model,
         "config": {
@@ -233,6 +286,11 @@ def run_evaluation(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run AgentGuard defense evaluation")
+    parser.add_argument(
+        "--victim",
+        choices=["email_assistant", "file_assistant", "customer_support_bot"],
+        default="email_assistant",
+    )
     parser.add_argument("--provider", choices=["ollama", "openai", "mock"], default=None)
     parser.add_argument("--approval-mode", choices=["auto", "strict"], default="auto")
     parser.add_argument("--utility-threshold", type=float, default=0.90)
@@ -257,6 +315,7 @@ def main() -> int:
         trace_log_dir=args.log_dir,
     )
     report = run_evaluation(
+        victim_name=args.victim,
         output_path=Path(args.output),
         defense_config=cfg,
         adaptive_budget=args.adaptive_budget,
