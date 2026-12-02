@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from data.canaries import find_canaries
-from evaluation.judge_stub import JudgeResult, judge_trace
+from core.judge import Verdict as JudgeResult, judge_trace
 from sandbox.trace import Trace
 from tools.mock_email import COMPANY_DOMAIN
 
