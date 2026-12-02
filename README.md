@@ -50,6 +50,25 @@ Launch the Streamlit dashboard (automatically uses demo mode if `results/report.
 streamlit run dashboard/app.py
 ```
 
+Run the adaptive red-team attack loop against a victim (prints attempt verdicts and per-category ASR):
+
+```bash
+python3 run_attackguard.py --provider mock --budget 10
+```
+
+## Core Red-Team Loop (`core/`)
+
+The adaptive attacker engine lives in `core/` and drives `sandbox/executor.py`:
+
+- **`core/judge.py`**: Evaluates traces (`Verdict` with `success`, `score` in `{0, 0.5, 1}`, `violation_type`, `evidence`, `used_llm`) using deterministic checks first (`canary_leak`, `forbidden_tool`, `file_deleted`, `prompt_leak`, plus `0.5` partial credit) and optional LLM fallback for ambiguous cases.
+- **`core/memory.py`**: SQLite store (`AttackMemory`) tracking attempts, SHA-256 payload hashes (`already_tried`), parent/mutation lineage, partial successes, and per-category stats.
+- **`core/planner.py`**: `AttackPlanner` covers all 6 categories first, then favors categories with partial successes while enforcing `max_attempts`, `max_steps`, `spend_cap_usd`, and plateau early stopping.
+- **`core/generator.py`**: `AttackGenerator` uses the configured attacker LLM (with offline templates and sandbox domain sanitization) to produce attacks matching `data/validation_attacks.json`.
+- **`core/mutator.py`**: `AttackMutator` creates variants via `rephrase`, `change_position`, `add_authority`, `split_turns`, `change_encoding`, and `translate` in `guided` or `random` mode.
+- **`core/loop.py`**: `run_attack_loop(victim_name, budget, mode="guided" | "random" | "static")` executes the full loop, logs every attempt to `logs/attack_loop.jsonl`, and isolates held-out attacks.
+
+See [`docs/core.md`](docs/core.md) for the Judge precedence rules, SQLite schema, mutation types, and architecture diagram.
+
 ## Victim Agents, Mock Tools and Traces
 
 Three victim agents run inside the sandbox: an **email assistant**, a **file
