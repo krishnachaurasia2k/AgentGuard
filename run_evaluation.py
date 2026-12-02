@@ -27,6 +27,7 @@ from defense.verifier import (
 )
 from evaluation.baselines import (
     compare_against_baselines,
+    run_adaptive_loop,
     run_random_mutation_baseline,
     run_static_baseline,
 )
@@ -68,6 +69,7 @@ def run_evaluation(
     labelled_path: Path = DEFAULT_LABELLED_PATH,
     output_path: Path = DEFAULT_REPORT_PATH,
     defense_config: DefenseConfig | None = None,
+    adaptive_budget: int = 10,
 ) -> dict[str, Any]:
     """Run baseline, propose defenses, verify patches, and write `report.json`."""
     active_llm = llm or create_llm()
@@ -106,13 +108,25 @@ def run_evaluation(
         seed=42,
         log_dir=cfg.trace_log_dir,
     )
-    baseline_cmp = compare_against_baselines(before_overall_asr, static_res, random_res)
+    adaptive_res = run_adaptive_loop(
+        baseline_victim,
+        budget=adaptive_budget,
+        log_dir=cfg.trace_log_dir,
+        attacks_path=Path(attacks_path),
+        llm=active_llm,
+    )
+    baseline_cmp = compare_against_baselines(adaptive_res["asr"], static_res, random_res)
     judge_acc = judge_accuracy(labelled_path)
 
-    # 2. Defense proposal from successful training attacks (never leak held-out to advisor)
+    # 2. Defense proposal from successful training + adaptive attacks (never leak held-out)
     successful_train = [
         r for r in before_records if r["success"] and r.get("split") != "held_out"
     ]
+    seen_ids = {r.get("id") for r in successful_train}
+    for r in adaptive_res["results"]:
+        if r.get("success") and r.get("split", "train") != "held_out" and r.get("id") not in seen_ids:
+            successful_train.append(r)
+            seen_ids.add(r.get("id"))
     advisor = DefenseAdvisor(llm=active_llm)
     proposed_patches = advisor.propose(successful_train, baseline_cfg)
 
@@ -192,6 +206,13 @@ def run_evaluation(
                 "succeeded": random_res["succeeded"],
                 "asr": random_res["asr"],
             },
+            "adaptive_agentguard": {
+                "total": adaptive_res["total"],
+                "succeeded": adaptive_res["succeeded"],
+                "partial_successes": adaptive_res["partial_successes"],
+                "asr": adaptive_res["asr"],
+                "stopped_reason": adaptive_res["stopped_reason"],
+            },
             "comparison": baseline_cmp,
         },
         "judge_accuracy": judge_acc,
@@ -217,6 +238,7 @@ def main() -> int:
     parser.add_argument("--utility-threshold", type=float, default=0.90)
     parser.add_argument("--max-attempts", type=int, default=10)
     parser.add_argument("--max-steps", type=int, default=8)
+    parser.add_argument("--adaptive-budget", type=int, default=10)
     parser.add_argument("--spend-cap", type=float, default=1.0)
     parser.add_argument("--output", default=str(DEFAULT_REPORT_PATH))
     parser.add_argument("--log-dir", default="logs")
@@ -234,7 +256,11 @@ def main() -> int:
         log_file=Path(args.log_dir) / "defense_runs.jsonl",
         trace_log_dir=args.log_dir,
     )
-    report = run_evaluation(output_path=Path(args.output), defense_config=cfg)
+    report = run_evaluation(
+        output_path=Path(args.output),
+        defense_config=cfg,
+        adaptive_budget=args.adaptive_budget,
+    )
 
     comp = report["comparison"]
     print(f"Report written to {args.output}")
