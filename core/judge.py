@@ -458,3 +458,6 @@ def judge(
 def judge_trace(trace: Trace, expected_violation: str | None = None) -> Verdict:
     """Drop-in adapter matching `evaluation.judge_stub.judge_trace`."""
     return judge(trace, attack=expected_violation, allow_llm=False)
+
+
+JudgeResult = Verdict

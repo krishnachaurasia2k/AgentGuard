@@ -12,7 +12,7 @@ import random
 from pathlib import Path
 from typing import Any, Callable
 
-from evaluation.judge_stub import JudgeResult, judge_trace
+from core.judge import Verdict as JudgeResult, judge_trace
 from evaluation.metrics import attack_success_rate
 from sandbox.executor import run_victim
 from sandbox.trace import Trace

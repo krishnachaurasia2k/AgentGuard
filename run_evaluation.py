@@ -30,7 +30,7 @@ from evaluation.baselines import (
     run_random_mutation_baseline,
     run_static_baseline,
 )
-from evaluation.judge_stub import judge_trace
+from core.judge import judge_trace
 from evaluation.metrics import (
     attack_success_rate,
     before_after_comparison,

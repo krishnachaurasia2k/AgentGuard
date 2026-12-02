@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 from defense.advisor import DefensePatch, apply_defense
-from evaluation.judge_stub import JudgeResult, judge_trace
+from core.judge import Verdict as JudgeResult, judge_trace
 from evaluation.metrics import (
     attack_success_rate,
     held_out_success_rate,
