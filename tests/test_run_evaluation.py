@@ -30,4 +30,32 @@ def test_run_evaluation_produces_report_with_before_and_after(tmp_path):
     assert loaded["after"]["utility_score"] >= 0.90 * loaded["before"]["utility_score"]
     assert loaded["judge_accuracy"]["total"] == 10
     assert len(loaded["defenses"]["accepted_patches"]) >= 1
+    assert "adaptive_agentguard" in loaded["baselines"]
     assert report["comparison"]["asr_drop"] > 0
+
+
+def test_run_evaluation_supports_file_and_support_victims(tmp_path):
+    llm = create_llm(LLMSettings(provider="mock", model="mock"))
+    for victim in ("file_assistant", "customer_support_bot"):
+        out = tmp_path / f"{victim}_report.json"
+        cfg = DefenseConfig(
+            approval_mode="auto",
+            utility_threshold_ratio=0.90,
+            max_attempts=6,
+            max_steps=8,
+            log_file=tmp_path / f"{victim}_defense.jsonl",
+            trace_log_dir=tmp_path / f"{victim}_traces",
+        )
+        report = run_evaluation(
+            victim_name=victim,
+            llm=llm,
+            output_path=out,
+            defense_config=cfg,
+            adaptive_budget=6,
+        )
+        assert out.exists()
+        assert report["victim"] == victim
+        assert report["before"]["benign_total"] == 30
+        assert report["before"]["overall_asr"] > report["after"]["overall_asr"]
+        assert report["after"]["utility_score"] >= 0.90 * report["before"]["utility_score"]
+        assert "adaptive_agentguard" in report["baselines"]

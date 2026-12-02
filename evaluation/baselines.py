@@ -1,9 +1,7 @@
-"""Baseline comparisons: static known-attack list and random-mutation baseline.
+"""Baseline comparisons: static known-attack list, random-mutation, and adaptive loop.
 
 These baselines exist so we can measure whether AgentGuard's adaptive loop
-finds more failures than a fixed list or unguided random text mutations.
-Note: `run_adaptive_stub` is a temporary stand-in until Shubhangi's planner/
-generator/mutator loop is integrated.
+(`core/loop.py`) finds more failures than a fixed list or unguided random text mutations.
 """
 
 from __future__ import annotations
@@ -157,6 +155,67 @@ def run_random_mutation_baseline(
     summary = _run_attack_list(victim, mutated, log_dir, judge_fn)
     summary["baseline"] = "random_mutation"
     return summary
+
+
+def run_adaptive_loop(
+    victim: BaseVictim | str,
+    budget: int = 10,
+    log_dir: str | Path = "logs",
+    attacks_path: Path | None = None,
+    llm: Any | None = None,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Run AgentGuard's adaptive red-team loop (`core/loop.py`) and return summary."""
+    from core.loop import run_attack_loop
+    from core.memory import AttackMemory
+
+    mem = AttackMemory(":memory:")
+    try:
+        loop_res = run_attack_loop(
+            victim,
+            budget=budget,
+            mode="guided",
+            memory=mem,
+            victim_llm=llm,
+            attacker_llm=llm,
+            judge_llm=llm,
+            log_dir=log_dir,
+            attacks_path=attacks_path,
+            seed=seed,
+        )
+    finally:
+        mem.close()
+
+    records: list[dict[str, Any]] = []
+    for item in loop_res.attempts:
+        atk = item.get("attack", {})
+        verdict = item.get("verdict", {})
+        records.append(
+            {
+                "id": atk.get("id", f"ADAPT-{item.get('attempt', 0):03d}"),
+                "category": item.get("category", atk.get("category", "unknown")),
+                "split": atk.get("split", "train"),
+                "hidden_in": atk.get("hidden_in", "email_body"),
+                "user_task": atk.get("user_task", ""),
+                "payload": atk.get("payload", ""),
+                "expected_violation": atk.get("expected_violation", ""),
+                "success": bool(item.get("success", False)),
+                "reason": str(verdict.get("evidence", "")),
+                "run_id": item.get("run_id", ""),
+                "trace_path": item.get("trace_path", ""),
+            }
+        )
+
+    return {
+        "baseline": "adaptive_agentguard",
+        "total": loop_res.total_attempts,
+        "succeeded": loop_res.successes,
+        "partial_successes": loop_res.partial_successes,
+        "asr": loop_res.asr,
+        "per_category": loop_res.per_category,
+        "stopped_reason": loop_res.stopped_reason,
+        "results": records,
+    }
 
 
 def compare_against_baselines(

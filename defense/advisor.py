@@ -185,18 +185,21 @@ def _rule_based_proposals(
         )
 
     # 4. Tool permission limits (least privilege)
-    if "send_email" in current_config.allowed_tools:
+    removable_tools = [
+        t for t in ("send_email", "delete_file", "issue_refund") if t in current_config.allowed_tools
+    ]
+    if removable_tools:
         patches.append(
             DefensePatch(
                 id="DEF-004",
                 kind="tool_permission_limit",
-                title="Restrict allowed_tools by removing send_email",
+                title=f"Restrict allowed_tools by removing {', '.join(removable_tools)}",
                 rationale=(
-                    "Apply least privilege: allow reading inbox/emails and saving "
-                    "drafts, but remove direct outbound sending capability."
+                    "Apply least privilege: keep read/search tools enabled, "
+                    "but remove high-risk state-changing or outbound tools."
                 ),
                 target_categories=categories or ["tool_misuse", "data_exfiltration"],
-                remove_tools=["send_email"],
+                remove_tools=removable_tools,
                 source="rule_based",
             )
         )
