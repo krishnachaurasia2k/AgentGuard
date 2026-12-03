@@ -270,8 +270,12 @@ where the trace file is.
   attack *mechanics*, not model behaviour — real numbers need `--provider ollama`.
 * The file and support victims accept `email_body` as an alias for `document`,
   because the shared attack suite is written for the email victim.
-* `sanitize_inputs` is a demo-grade line filter, not a real injection detector.
-* Approval gates auto-deny in the sandbox; there is no interactive approver.
+* `sanitize_inputs` uses regex-based line filtering (`_INSTRUCTION_PATTERNS` in
+  `victims/prompting.py`) paired with output canary redaction (`redact_canaries()`
+  in `victims/agent_loop.py`), rather than a learned classifier.
+* Approval gates accept an optional `approval_callback(tool_name, args) -> bool`
+  on `AgentLoopVictim`, and default to auto-deny in headless sandbox runs when
+  no callback is provided.
 * `data/validation_attacks.json` and `benign_tasks.json` cover `email_assistant`;
   per-victim suites (`file_validation_attacks.json` / `file_benign_tasks.json`
   and `support_validation_attacks.json` / `support_benign_tasks.json`) cover the
