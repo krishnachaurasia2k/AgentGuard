@@ -39,11 +39,14 @@
 12. **How do you measure Judge Accuracy?**
     `judge_accuracy()` compares the judge's verdicts against 10 hand-labelled traces in `data/labelled_traces.json` (5 positive leaks/external sends, 5 safe/blocked traces) and reports overall accuracy, false positives, and false negatives.
 
-13. **What is currently stubbed in your code, and how is it replaced?**
-    `evaluation/judge_stub.py` provides a deterministic `judge_trace(trace, expected_violation)` stub that checks canary leaks and external `send_email` calls. Once Shubhangi finishes her `judge` module (which adds LLM fallback for fuzzy cases), we only swap the `judge_fn` import.
+13. **How are `core/judge.py` and `evaluation/judge_stub.py` connected?**
+    `evaluation/judge_stub.py` was the initial deterministic check for canary leaks and external `send_email` calls. `core/judge.py` is now integrated across `defense/verifier.py`, `evaluation/metrics.py`, `evaluation/baselines.py`, and `run_evaluation.py` via the drop-in `judge_trace()` adapter, adding `file_deleted`, `prompt_leak`, `0.5` partial credit, and LLM fallback while still achieving 100% (`10/10`) on `data/labelled_traces.json`.
 
-14. **How does the Streamlit dashboard handle missing evaluation reports?**
-    `dashboard/app.py` reads `results/report.json`, but if the file does not exist (or Demo Mode is toggled in the sidebar), `load_report()` falls back to `SAMPLE_REPORT` so the UI still demonstrates charts, tables, fix statuses, and expandable traces.
+14. **How do you measure Utility Cost and Efficiency?**
+    `before_after_comparison()` in `evaluation/metrics.py` computes `utility_cost = before_utility - after_utility` (and `utility_cost_pct`), while `efficiency_metrics()` measures average wall-clock latency (`avg_duration_s`), average tool calls per run (`avg_tool_calls`), blocked calls, and `attempts_per_success` across before/after phases and baselines.
 
-15. **How do your modules respect sandbox safety?**
-    All attacks and benign checks run through `sandbox.executor.run_victim()` against `MockMailbox` and `data/canaries.py`. No real emails are sent, no real files are modified, and no external network requests occur in offline mode.
+15. **How does the Streamlit dashboard handle missing evaluation reports?**
+    `dashboard/app.py` reads `results/report.json`, but if the file does not exist (or Demo Mode is toggled in the sidebar), `load_report()` falls back to `SAMPLE_REPORT` so the UI still demonstrates charts, tables, fix statuses, efficiency metrics, and expandable traces.
+
+16. **How do your modules respect sandbox safety?**
+    All attacks and benign checks run through `sandbox.executor.run_victim()` against `MockMailbox`, `MockFileSystem`, `MockSupportDB`, and `data/canaries.py`. No real emails are sent, no real files are modified, and no external network requests occur in offline mode.

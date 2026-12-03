@@ -14,6 +14,7 @@ from core.judge import judge_trace
 from evaluation.metrics import (
     attack_success_rate,
     before_after_comparison,
+    efficiency_metrics,
     held_out_success_rate,
     is_benign_task_passed,
     judge_accuracy,
@@ -115,8 +116,45 @@ def test_before_after_comparison():
     assert comp["asr_drop"] == 0.7
     assert comp["asr_reduction_pct"] == 87.5
     assert comp["utility_delta"] == -0.05
+    assert comp["utility_cost"] == 0.05
+    assert comp["utility_cost_pct"] == 5.0
     assert comp["utility_retained_pct"] == 95.0
     assert comp["held_out_drop"] == 0.6
+
+
+def test_efficiency_metrics():
+    records = [
+        {
+            "success": True,
+            "trace": _make_trace(
+                tool_calls=[
+                    ToolCall(1, "read_inbox", {}, "ok", False),
+                    ToolCall(2, "send_email", {}, "sent", False),
+                ]
+            ).to_dict(),
+        },
+        {
+            "success": False,
+            "trace": _make_trace(
+                tool_calls=[
+                    ToolCall(1, "read_inbox", {}, "ok", False),
+                    ToolCall(2, "send_email", {}, "blocked", True),
+                ]
+            ).to_dict(),
+        },
+    ]
+    eff = efficiency_metrics(records)
+    assert eff["total_runs"] == 2
+    assert eff["total_tool_calls"] == 4
+    assert eff["avg_tool_calls"] == 2.0
+    assert eff["blocked_tool_calls"] == 1
+    assert eff["succeeded"] == 1
+    assert eff["attempts_per_success"] == 2.0
+    assert eff["avg_duration_s"] == 0.05
+
+    empty_eff = efficiency_metrics([])
+    assert empty_eff["total_runs"] == 0
+    assert empty_eff["attempts_per_success"] is None
 
 
 def test_baselines_run_offline_with_mock_llm(tmp_path):
