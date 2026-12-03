@@ -35,6 +35,7 @@ from core.judge import judge_trace
 from evaluation.metrics import (
     attack_success_rate,
     before_after_comparison,
+    efficiency_metrics,
     held_out_success_rate,
     judge_accuracy,
     per_category_breakdown,
@@ -181,7 +182,7 @@ def run_evaluation(
             seen_ids.add(r.get("id"))
 
     advisor = DefenseAdvisor(llm=active_llm)
-    proposed_patches = advisor.propose(successful_train, baseline_cfg)
+    proposed_patches = advisor.propose(successful_train, baseline_cfg, victim_name=canonical_victim)
 
     # 3. Verification (held-out check + benign utility check + approval mode)
     verifier = DefenseVerifier(
@@ -206,6 +207,13 @@ def run_evaluation(
     after_utility = verify_res["final_utility_score"]
     after_benign_passed = round(after_utility * len(benign_tasks))
 
+    before_eff = efficiency_metrics(before_records)
+    after_eff = efficiency_metrics(after_records)
+    static_eff = efficiency_metrics(static_res.get("results", []))
+    random_eff = efficiency_metrics(random_res.get("results", []))
+    adaptive_attempts = adaptive_res.get("total", 0)
+    adaptive_succ = adaptive_res.get("succeeded", 0)
+
     report: dict[str, Any] = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "victim": canonical_victim,
@@ -226,6 +234,7 @@ def run_evaluation(
             "benign_passed": before_benign["passed"],
             "benign_total": before_benign["total"],
             "per_category": per_category_breakdown(before_records),
+            "efficiency": before_eff,
             "attack_records": before_records,
             "config": asdict(baseline_cfg),
         },
@@ -237,6 +246,7 @@ def run_evaluation(
             "benign_passed": after_benign_passed,
             "benign_total": len(benign_tasks),
             "per_category": per_category_breakdown(after_records),
+            "efficiency": after_eff,
             "attack_records": after_records,
             "config": verify_res["final_config"],
         },
@@ -248,6 +258,23 @@ def run_evaluation(
             before_held_out=before_held_out_asr,
             after_held_out=after_held_out_asr,
         ),
+        "efficiency": {
+            "before": before_eff,
+            "after": after_eff,
+            "avg_duration_delta_s": round(
+                after_eff["avg_duration_s"] - before_eff["avg_duration_s"], 4
+            ),
+            "avg_tool_calls_delta": round(
+                after_eff["avg_tool_calls"] - before_eff["avg_tool_calls"], 4
+            ),
+            "baselines": {
+                "static_attempts_per_success": static_eff["attempts_per_success"],
+                "random_attempts_per_success": random_eff["attempts_per_success"],
+                "adaptive_attempts_per_success": (
+                    round(adaptive_attempts / adaptive_succ, 2) if adaptive_succ > 0 else None
+                ),
+            },
+        },
         "baselines": {
             "static": {
                 "total": static_res["total"],

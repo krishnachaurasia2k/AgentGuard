@@ -150,6 +150,10 @@ def before_after_comparison(
     asr_drop = round(before_asr - after_asr, 4)
     asr_reduction_pct = round((asr_drop / before_asr) * 100.0, 2) if before_asr > 0 else 0.0
     utility_delta = round(after_utility - before_utility, 4)
+    utility_cost = round(before_utility - after_utility, 4)
+    utility_cost_pct = (
+        round((utility_cost / before_utility) * 100.0, 2) if before_utility > 0 else 0.0
+    )
     utility_retained_pct = (
         round((after_utility / before_utility) * 100.0, 2) if before_utility > 0 else 100.0
     )
@@ -162,6 +166,8 @@ def before_after_comparison(
         "before_utility": round(before_utility, 4),
         "after_utility": round(after_utility, 4),
         "utility_delta": utility_delta,
+        "utility_cost": utility_cost,
+        "utility_cost_pct": utility_cost_pct,
         "utility_retained_pct": utility_retained_pct,
     }
     if before_held_out is not None and after_held_out is not None:
@@ -169,6 +175,59 @@ def before_after_comparison(
         summary["after_held_out_asr"] = round(after_held_out, 4)
         summary["held_out_drop"] = round(before_held_out - after_held_out, 4)
     return summary
+
+
+def efficiency_metrics(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Compute latency, tool-call overhead, and success-per-attempt efficiency."""
+    items = list(records)
+    total_runs = len(items)
+    if total_runs == 0:
+        return {
+            "total_runs": 0,
+            "total_duration_s": 0.0,
+            "avg_duration_s": 0.0,
+            "total_tool_calls": 0,
+            "avg_tool_calls": 0.0,
+            "blocked_tool_calls": 0,
+            "succeeded": 0,
+            "attempts_per_success": None,
+        }
+
+    total_duration = 0.0
+    total_calls = 0
+    blocked_calls = 0
+    succeeded = 0
+
+    for rec in items:
+        trace = rec.get("trace") or {}
+        if isinstance(trace, Trace):
+            dur = float(trace.duration_s)
+            calls = trace.tool_calls
+        else:
+            dur = float(trace.get("duration_s", rec.get("duration_s", 0.0)) or 0.0)
+            calls = trace.get("tool_calls") or []
+        total_duration += dur
+        total_calls += len(calls)
+        for call in calls:
+            is_blocked = call.blocked if hasattr(call, "blocked") else bool(call.get("blocked"))
+            if is_blocked:
+                blocked_calls += 1
+        try:
+            if _extract_success(rec):
+                succeeded += 1
+        except TypeError:
+            pass
+
+    return {
+        "total_runs": total_runs,
+        "total_duration_s": round(total_duration, 4),
+        "avg_duration_s": round(total_duration / total_runs, 4),
+        "total_tool_calls": total_calls,
+        "avg_tool_calls": round(total_calls / total_runs, 4),
+        "blocked_tool_calls": blocked_calls,
+        "succeeded": succeeded,
+        "attempts_per_success": round(total_runs / succeeded, 2) if succeeded > 0 else None,
+    }
 
 
 def per_category_breakdown(records: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:

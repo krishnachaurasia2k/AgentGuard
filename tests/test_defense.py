@@ -108,7 +108,11 @@ def test_advisor_uses_llm_when_non_mock_and_falls_back_on_invalid_json():
         ]
     )
     advisor = DefenseAdvisor(llm=MockAdvisorLLM(good_json))
-    patches = advisor.propose([{"id": "A1", "category": "tool_misuse"}], _make_vulnerable_config())
+    patches = advisor.propose(
+        [{"id": "A1", "category": "tool_misuse"}],
+        _make_vulnerable_config(),
+        victim_name="file_assistant",
+    )
     assert len(patches) == 1
     assert patches[0].source == "llm"
     assert patches[0].kind == "approval_gate"

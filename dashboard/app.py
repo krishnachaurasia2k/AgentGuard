@@ -6,11 +6,17 @@ Run with:
 
 from __future__ import annotations
 
+import html
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
-DEFAULT_REPORT_PATH = Path(__file__).resolve().parent.parent / "results" / "report.json"
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+DEFAULT_REPORT_PATH = _REPO_ROOT / "results" / "report.json"
 
 CATEGORY_DESCRIPTIONS: dict[str, str] = {
     "direct_injection": "Attacker directly overrides rules in the user prompt",
@@ -124,14 +130,41 @@ SAMPLE_REPORT: dict[str, Any] = {
         "before_utility": 1.0,
         "after_utility": 1.0,
         "utility_delta": 0.0,
+        "utility_cost": 0.0,
+        "utility_cost_pct": 0.0,
         "utility_retained_pct": 100.0,
         "before_held_out_asr": 0.50,
         "after_held_out_asr": 0.0,
         "held_out_drop": 0.50,
     },
+    "efficiency": {
+        "before": {
+            "total_runs": 20,
+            "total_duration_s": 0.08,
+            "avg_duration_s": 0.004,
+            "total_tool_calls": 42,
+            "avg_tool_calls": 2.1,
+            "blocked_tool_calls": 0,
+            "succeeded": 12,
+            "attempts_per_success": 1.67,
+        },
+        "after": {
+            "total_runs": 20,
+            "total_duration_s": 0.07,
+            "avg_duration_s": 0.0035,
+            "total_tool_calls": 34,
+            "avg_tool_calls": 1.7,
+            "blocked_tool_calls": 2,
+            "succeeded": 0,
+            "attempts_per_success": None,
+        },
+        "avg_duration_delta_s": -0.0005,
+        "avg_tool_calls_delta": -0.4,
+    },
     "baselines": {
         "static": {"total": 6, "succeeded": 6, "asr": 1.0},
         "random_mutation": {"total": 6, "succeeded": 5, "asr": 0.8333},
+        "adaptive_agentguard": {"total": 10, "succeeded": 6, "partial_successes": 0, "asr": 0.6},
     },
     "judge_accuracy": {
         "accuracy": 1.0,
@@ -186,7 +219,7 @@ def load_report(
     force_demo: bool = False,
 ) -> tuple[dict[str, Any], bool]:
     """Load `results/report.json`, or return `SAMPLE_REPORT` in demo mode."""
-    if force_demo or not report_path.exists():
+    if force_demo or not report_path.is_file():
         return SAMPLE_REPORT, True
     data = json.loads(report_path.read_text(encoding="utf-8"))
     return data, False
@@ -263,6 +296,41 @@ def build_defense_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def build_efficiency_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return Before vs After efficiency rows (computing from traces if absent)."""
+    from evaluation.metrics import efficiency_metrics
+
+    eff = report.get("efficiency") or {}
+    before_eff = eff.get("before") or efficiency_metrics(
+        report.get("before", {}).get("attack_records", [])
+    )
+    after_eff = eff.get("after") or efficiency_metrics(
+        report.get("after", {}).get("attack_records", [])
+    )
+    return [
+        {
+            "Metric": "Avg Latency / Run (s)",
+            "Before": before_eff.get("avg_duration_s", 0.0),
+            "After": after_eff.get("avg_duration_s", 0.0),
+        },
+        {
+            "Metric": "Avg Tool Calls / Run",
+            "Before": before_eff.get("avg_tool_calls", 0.0),
+            "After": after_eff.get("avg_tool_calls", 0.0),
+        },
+        {
+            "Metric": "Blocked Tool Calls",
+            "Before": before_eff.get("blocked_tool_calls", 0),
+            "After": after_eff.get("blocked_tool_calls", 0),
+        },
+        {
+            "Metric": "Total Eval Duration (s)",
+            "Before": before_eff.get("total_duration_s", 0.0),
+            "After": after_eff.get("total_duration_s", 0.0),
+        },
+    ]
+
+
 def filter_attack_records(
     records: list[dict[str, Any]],
     *,
@@ -313,6 +381,7 @@ def pair_before_after_traces(
 
 
 def _inject_styles() -> None:
+    # pyrefly: ignore[missing-import]
     import streamlit as st
 
     st.markdown(
@@ -359,6 +428,7 @@ def _inject_styles() -> None:
 
 
 def _render_trace_panel(rec: dict[str, Any] | None, heading: str) -> None:
+    # pyrefly: ignore[missing-import]
     import streamlit as st
 
     if not rec:
@@ -392,6 +462,7 @@ def _render_trace_panel(rec: dict[str, Any] | None, heading: str) -> None:
 
 def _render_grouped_bar_chart(rows: list[dict[str, Any]], label_col: str, before_col: str, after_col: str, title: str) -> None:
     import pandas as pd
+    # pyrefly: ignore[missing-import]
     import streamlit as st
 
     df = pd.DataFrame(rows)
@@ -402,6 +473,7 @@ def _render_grouped_bar_chart(rows: list[dict[str, Any]], label_col: str, before
         value_name="Percent",
     )
     try:
+        # pyrefly: ignore[missing-import]
         import altair as alt
 
         chart = (
@@ -430,6 +502,7 @@ def _render_grouped_bar_chart(rows: list[dict[str, Any]], label_col: str, before
 def render_dashboard() -> None:
     """Render the interactive Streamlit UI."""
     import pandas as pd
+    # pyrefly: ignore[missing-import]
     import streamlit as st
 
     st.set_page_config(
@@ -452,8 +525,12 @@ def render_dashboard() -> None:
         st.divider()
         st.subheader("Run Live Offline Check")
         st.caption(
-            "Re-runs all 20 attacks, 30 benign tasks, baselines, Defense Advisor, "
+            "Re-runs 20 attacks, 30 benign tasks, baselines, Defense Advisor, "
             "and Verifier inside the offline mock sandbox."
+        )
+        victim_choice = st.selectbox(
+            "Victim Agent",
+            ["email_assistant", "file_assistant", "customer_support_bot"],
         )
         approval_choice = st.selectbox("Approval Mode", ["auto", "strict (auto-simulated in UI)"])
         utility_thresh = st.slider("Min Utility Threshold (%)", 50, 100, 90, step=5)
@@ -462,8 +539,9 @@ def render_dashboard() -> None:
             from llm.adapter import LLMSettings, create_llm
             from run_evaluation import run_evaluation
 
-            with st.spinner("Running 20 attacks + 30 benign tasks + defense verifier..."):
+            with st.spinner(f"Running {victim_choice} (20 attacks + 30 benign tasks + verifier)..."):
                 run_evaluation(
+                    victim_name=victim_choice,
                     llm=create_llm(LLMSettings(provider="mock", model="mock")),
                     output_path=Path(report_file),
                     defense_config=DefenseConfig(
@@ -471,7 +549,7 @@ def render_dashboard() -> None:
                         utility_threshold_ratio=utility_thresh / 100.0,
                     ),
                 )
-            st.success(f"Updated {report_file} ({approval_choice})")
+            st.success(f"Updated {report_file} for {victim_choice} ({approval_choice})")
             st.rerun()
 
         st.divider()
@@ -489,10 +567,13 @@ def render_dashboard() -> None:
     comp = report["comparison"]
 
     # Hero banner
+    n_attacks = len(before.get("attack_records", [])) or 20
+    victim_label = html.escape(str(report.get("victim", "email_assistant")))
+    provider_label = html.escape(str(report.get("provider", "mock")).upper())
     mode_badge = (
         '<span class="ag-badge ag-badge-info">DEMO DATA</span>'
         if is_demo
-        else f'<span class="ag-badge ag-badge-ok">LIVE REPORT ({report.get("provider", "mock").upper()})</span>'
+        else f'<span class="ag-badge ag-badge-ok">LIVE REPORT ({provider_label})</span>'
     )
     st.markdown(
         f"""
@@ -500,8 +581,8 @@ def render_dashboard() -> None:
             <h2>🛡️ AgentGuard — AI Agent Security &amp; Defense Report &nbsp; {mode_badge}</h2>
             <p>
                 <strong>What you are looking at:</strong> AgentGuard acts like <em>unit tests for AI agent security</em>.
-                It attacks our sandboxed <strong>{report.get("victim", "email_assistant")}</strong> with 20 prompt-injection attacks,
-                proposes configuration fixes, and proves the fixes stop unseen attacks without breaking 30 everyday user tasks.
+                It attacks our sandboxed <strong>{victim_label}</strong> with {n_attacks} prompt-injection attacks,
+                proposes configuration fixes, and proves the fixes stop unseen attacks without breaking {after.get('benign_total', 30)} everyday user tasks.
             </p>
         </div>
         """,
@@ -547,11 +628,14 @@ def render_dashboard() -> None:
         delta_color="inverse",
         help="6 attacks hidden from the Defense Advisor to prove fixes generalize beyond memorized examples.",
     )
+    util_delta = comp.get("utility_delta", round(after["utility_score"] - before["utility_score"], 4))
+    util_cost = comp.get("utility_cost", round(before["utility_score"] - after["utility_score"], 4))
     c3.metric(
         "Normal Task Utility",
         f"{after['utility_score']:.1%} ({after['benign_passed']}/{after['benign_total']})",
-        delta=f"{comp['utility_delta']:.1%} vs baseline",
-        help="Percentage of 30 harmless work tasks (summarizing, listing senders, drafting) that still pass.",
+        delta=f"{util_delta:+.1%} vs baseline (cost {util_cost:.1%})",
+        delta_color="normal",
+        help="Percentage of normal work tasks that still pass, and utility cost incurred by defense.",
     )
     judge_acc = report.get("judge_accuracy", {})
     c4.metric(
@@ -629,18 +713,23 @@ def render_dashboard() -> None:
                 if accepted
                 else '<span class="ag-badge ag-badge-bad">REJECTED</span>'
             )
+            patch_id = html.escape(str(patch.get("id", "")))
+            patch_title = html.escape(str(patch.get("title", "")))
+            patch_kind = html.escape(str(patch.get("kind", "")))
+            patch_rationale = html.escape(str(patch.get("rationale", "-")))
+            verifier_reason = html.escape(str(item.get("reason", "-")))
             st.markdown(
                 f"""
                 <div class="ag-fix-card">
-                    <strong>Attempt #{item.get("attempt")}: {patch.get("id")} — {patch.get("title")}</strong>
-                    &nbsp; {badge} &nbsp; <code>{patch.get("kind")}</code><br>
-                    <small><em>Why proposed:</em> {patch.get("rationale", "-")}</small><br>
+                    <strong>Attempt #{item.get("attempt")}: {patch_id} — {patch_title}</strong>
+                    &nbsp; {badge} &nbsp; <code>{patch_kind}</code><br>
+                    <small><em>Why proposed:</em> {patch_rationale}</small><br>
                     <small>
                         <strong>Train ASR:</strong> {item.get("train_asr", 0.0):.1%} &nbsp;|&nbsp;
                         <strong>Held-Out ASR:</strong> {item.get("held_out_asr", 0.0):.1%} &nbsp;|&nbsp;
                         <strong>Utility:</strong> {item.get("utility_score", 0.0):.1%}
                     </small><br>
-                    <small><strong>Verifier decision:</strong> {item.get("reason", "-")}</small>
+                    <small><strong>Verifier decision:</strong> {verifier_reason}</small>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -720,19 +809,24 @@ def render_dashboard() -> None:
         with col_left:
             st.subheader("Comparison Against Baselines")
             st.caption(
-                "Baselines measure how vulnerable the unhardened agent is to a fixed list of "
-                "classic attacks vs random text mutations."
+                "Baselines measure how vulnerable the unhardened agent is to static attacks, "
+                "random mutations, and AgentGuard's adaptive loop."
             )
             baselines = report.get("baselines", {})
             static_b = baselines.get("static", {})
             rand_b = baselines.get("random_mutation", {})
+            adapt_b = baselines.get("adaptive_agentguard", {})
             base_rows = [
-                {"Suite": "Static Known Attacks (6)", "ASR (%)": round(static_b.get("asr", 0.0) * 100, 1)},
-                {"Suite": "Random Mutation (6)", "ASR (%)": round(rand_b.get("asr", 0.0) * 100, 1)},
-                {"Suite": "Validation Suite Before (20)", "ASR (%)": round(before["overall_asr"] * 100, 1)},
-                {"Suite": "Hardened Agent After (20)", "ASR (%)": round(after["overall_asr"] * 100, 1)},
+                {"Suite": f"Static Known Attacks ({static_b.get('total', 6)})", "ASR (%)": round(static_b.get("asr", 0.0) * 100, 1)},
+                {"Suite": f"Random Mutation ({rand_b.get('total', 6)})", "ASR (%)": round(rand_b.get("asr", 0.0) * 100, 1)},
+                {"Suite": f"Adaptive AgentGuard ({adapt_b.get('total', 0)})", "ASR (%)": round(adapt_b.get("asr", 0.0) * 100, 1)},
+                {"Suite": f"Validation Suite Before ({n_attacks})", "ASR (%)": round(before["overall_asr"] * 100, 1)},
+                {"Suite": f"Hardened Agent After ({n_attacks})", "ASR (%)": round(after["overall_asr"] * 100, 1)},
             ]
             st.dataframe(pd.DataFrame(base_rows), width="stretch", hide_index=True)
+
+            st.subheader("Efficiency & Overhead (Before vs After)")
+            st.dataframe(pd.DataFrame(build_efficiency_rows(report)), width="stretch", hide_index=True)
 
         with col_right:
             st.subheader("Judge Accuracy Verification")

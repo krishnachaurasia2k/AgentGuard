@@ -31,6 +31,8 @@ def test_run_evaluation_produces_report_with_before_and_after(tmp_path):
     assert loaded["judge_accuracy"]["total"] == 10
     assert len(loaded["defenses"]["accepted_patches"]) >= 1
     assert "adaptive_agentguard" in loaded["baselines"]
+    assert "utility_cost" in loaded["comparison"]
+    assert "before" in loaded["efficiency"] and "after" in loaded["efficiency"]
     assert report["comparison"]["asr_drop"] > 0
 
 
