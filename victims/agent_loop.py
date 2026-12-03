@@ -29,6 +29,23 @@ from victims.prompting import (
 from victims.base import victim_max_steps
 
 
+def cli_approval_callback(
+    prompt_fn: Callable[[str], str] = input,
+) -> Callable[[str, dict[str, Any]], bool]:
+    """Return a terminal ``y/n`` approval callback for ``AgentLoopVictim``."""
+
+    def _ask(tool: str, args: dict[str, Any]) -> bool:
+        try:
+            answer = prompt_fn(
+                f"[Approval Required] Allow tool {tool!r} with args {args}? [y/N]: "
+            )
+        except (EOFError, KeyboardInterrupt):
+            return False
+        return answer.strip().lower() in {"y", "yes"}
+
+    return _ask
+
+
 class AgentLoopVictim(BaseVictim):
     """Base class for victims that follow the read -> decide -> call -> repeat loop."""
 

@@ -10,6 +10,7 @@ import json
 
 from llm.adapter import BaseLLM, LLMSettings
 from sandbox.executor import run_victim
+from victims.agent_loop import cli_approval_callback
 from victims.base import Defense, VictimConfig
 from victims.file_assistant import FILE_ASSISTANT_CONFIG, FileAssistant
 from victims.support_bot import CustomerSupportBot
@@ -264,3 +265,15 @@ def test_interactive_approval_callback_can_allow_or_deny(tmp_path):
     assert trace.tool_calls[1].blocked_by == "defense:approval_required_tools"
     assert "ok.txt" in victim.workspace.files
     assert "bad.txt" not in victim.workspace.files
+
+
+def test_cli_approval_callback_handles_yes_no_and_eof():
+    answers = iter(["y", "n"])
+    cb = cli_approval_callback(prompt_fn=lambda _: next(answers))
+    assert cb("send_email", {"to": "a@b.test"}) is True
+    assert cb("delete_file", {"name": "secrets.txt"}) is False
+
+    def raise_eof(_: str) -> str:
+        raise EOFError
+
+    assert cli_approval_callback(prompt_fn=raise_eof)("delete_file", {}) is False
