@@ -272,5 +272,7 @@ where the trace file is.
   because the shared attack suite is written for the email victim.
 * `sanitize_inputs` is a demo-grade line filter, not a real injection detector.
 * Approval gates auto-deny in the sandbox; there is no interactive approver.
-* `data/validation_attacks.json` and `benign_tasks.json` only target the email
-  victim today; per-victim attack sets are still to be written.
+* `data/validation_attacks.json` and `benign_tasks.json` cover `email_assistant`;
+  per-victim suites (`file_validation_attacks.json` / `file_benign_tasks.json`
+  and `support_validation_attacks.json` / `support_benign_tasks.json`) cover the
+  other two victims.
