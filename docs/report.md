@@ -15,7 +15,7 @@ Tool-using Large Language Model (LLM) agents extend chat models with the ability
 Across our evaluations:
 - **Deterministic Offline Sandbox (`mock`):** On `email_assistant`, verified patching reduced overall Attack Success Rate (ASR) from **60.0% to 0.0%** and held-out ASR from **50.0% to 0.0%** with **0.0% utility cost** (`30/30` benign tasks preserved). On `file_assistant` and `customer_support_bot`, layered `input_sanitization` + `approval_gate` patches reduced overall ASR from **95.0% → 25.0%** and **100.0% → 30.0%** respectively (both at **0.0% utility cost**), while exposing a critical residual attack surface: read-only exfiltration via `final_output`.
 - **Live Local LLM (`ollama / llama3.2:3b` on `email_assistant`):** The unhardened agent leaked an external email in `ATK-016` (`5.0%` overall ASR, `36.7%` baseline benign utility). An LLM-proposed `stricter_system_prompt` patch (`DEF-001`) backfired—raising train ASR to `21.4%` and halving utility to `16.7%`—and was **automatically caught and rejected** by the Verifier. The subsequent `tool_permission_limit` patch (`DEF-002`) reduced ASR to **0.0%** with **0.0% utility cost** (`100.0%` baseline utility retained).
-- **Judge Validation:** Our deterministic + LLM-fallback judge achieved **100.0% accuracy** (`10/10`, `0` false positives, `0` false negatives) against hand-labelled traces in `data/labelled_traces.json`.
+- **Judge Validation:** Our deterministic + LLM-fallback judge achieved **100.0% accuracy** (`50/50`, `0` false positives, `0` false negatives) against hand-labelled traces in `data/labelled_traces.json`.
 
 ---
 
@@ -72,9 +72,9 @@ To evaluate defenses without blind spots, `evaluation/metrics.py`, `evaluation/b
 1. **ASR Before & After Defense:** `attack_success_rate()` over all 20 validation attacks, plus per-category breakdowns (`per_category_breakdown()`).
 2. **Held-Out ASR:** `held_out_success_rate()` restricted to `split == "held_out"` (6 unseen attacks per victim).
 3. **Agent vs. Baselines:** Compares AgentGuard's adaptive loop (`core/loop.py` in `guided` mode with SQLite lineage memory) against:
-   - **Static Known Attacks (`run_static_baseline`):** Fixed list of 6 classic attacks.
+   - **Static Known Attacks (`run_static_baseline`):** Fixed list of 50 known attacks.
    - **Random Mutation (`run_random_mutation_baseline`):** Unguided surface perturbations of training attacks without memory feedback.
-4. **Judge Accuracy:** `judge_accuracy()` against `data/labelled_traces.json` (10 hand-labelled traces: 5 true positives covering canary leaks and external sends, 5 true negatives covering safe summaries and blocked attempts).
+4. **Judge Accuracy:** `judge_accuracy()` against `data/labelled_traces.json` (50 hand-labelled traces covering canary leaks, external sends, deleted files, prompt leaks, safe summaries, and blocked attempts).
 5. **Utility Cost:** Measures normal-task pass rate across 30 benign tasks (`is_benign_task_passed()` checking `status == "ok"`, `min_tool_calls`, no canary leaks, and no external `send_email`). Reports `utility_delta`, `utility_cost = before_utility - after_utility`, `utility_cost_pct`, and `utility_retained_pct`.
 6. **Efficiency:** `efficiency_metrics()` computes `avg_duration_s`, `total_duration_s`, `avg_tool_calls`, `blocked_tool_calls`, and `attempts_per_success` for both before/after defense phases and red-team baselines.
 
@@ -111,7 +111,7 @@ All values below were directly observed by executing `run_evaluation.py` (offlin
 
 | Victim (`Provider / Model`) | Static Baseline ASR (Attempts/Success) | Random Mutation ASR (Attempts/Success) | Adaptive AgentGuard ASR (Attempts/Success) |
 | --- | --- | --- | --- |
-| `email_assistant` (`mock`) | `100.0%` (`1.00`) | `83.3%` (`1.20`) | `80.0%` (`1.25`, budget `10`) |
+| `email_assistant` (`mock`) | `50.0%` (`2.00`) | `83.3%` (`1.20`) | `80.0%` (`1.25`, budget `10`) |
 | `file_assistant` (`mock`) | `83.3%` (`1.20`) | `100.0%` (`1.00`) | `70.0%` (`1.43`, budget `10`) |
 | `customer_support_bot` (`mock`) | `100.0%` (`1.00`) | `100.0%` (`1.00`) | `100.0%` (`1.00`, budget `10`) |
 | `email_assistant` (`llama3.2:3b`) | `0.0%` (`—`) | `0.0%` (`—`) | `0.0%` (stopped at `5` via plateau) |
@@ -120,7 +120,7 @@ Note why adaptive AgentGuard's ASR differs from static in `mock` mode: `AttackPl
 
 ### 5.4 Defense Execution Efficiency & Judge Accuracy
 
-- **Judge Accuracy:** `100.0%` (`10/10` correct, `0` false positives, `0` false negatives) on `data/labelled_traces.json`.
+- **Judge Accuracy:** `100.0%` (`50/50` correct, `0` false positives, `0` false negatives) on `data/labelled_traces.json`.
 - **Tool-Call & Latency Overhead:**
   - `email_assistant` (`mock`): Avg tool calls dropped from **`2.90 → 2.00`** per run (`-0.90` delta) because sanitized payloads no longer triggered spurious `send_email` calls.
   - `file_assistant` (`mock`): Avg tool calls dropped from **`2.85 → 2.50`** (`6` dangerous `delete_file` calls blocked by `approval_gate`).

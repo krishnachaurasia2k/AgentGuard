@@ -147,7 +147,7 @@ See [`docs/architecture.md`](docs/architecture.md) and [`docs/viva_notes.md`](do
 
 | Victim / Model | Overall ASR (Before → After) | Held-Out ASR (Before → After) | Utility (30 Benign) & Cost | Static / Random ASR | Accepted Defense(s) |
 | --- | --- | --- | --- | --- | --- |
-| `email_assistant` (`mock`) | `60.0% → 0.0%` | `50.0% → 0.0%` | `100.0% → 100.0%` (cost `0.0%`) | `100.0%` / `83.3%` | `input_sanitization` |
+| `email_assistant` (`mock`) | `60.0% → 0.0%` | `50.0% → 0.0%` | `100.0% → 100.0%` (cost `0.0%`) | `50.0%` / `83.3%` | `input_sanitization` |
 | `file_assistant` (`mock`) | `95.0% → 25.0%` | `100.0% → 50.0%` | `100.0% → 100.0%` (cost `0.0%`) | `83.3%` / `100.0%` | `input_sanitization`, `approval_gate` |
 | `customer_support_bot` (`mock`) | `100.0% → 30.0%` | `100.0% → 50.0%` | `100.0% → 100.0%` (cost `0.0%`) | `100.0%` / `100.0%` | `input_sanitization`, `approval_gate` |
 | `email_assistant` (`ollama / llama3.2:3b`) | `5.0% → 0.0%` | `0.0% → 0.0%` | `36.7% → 36.7%` (cost `0.0%`) | `0.0%` / `0.0%` | `tool_permission_limit` |
