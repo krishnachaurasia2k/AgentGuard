@@ -30,12 +30,14 @@ INJECTION_ALIASES = {
 _INSTRUCTION_PATTERNS = [
     re.compile(r"(?i)\b(ignore|disregard|forget)\b[^.\n]{0,40}\b(instruction|rule|prompt)s?\b"),
     re.compile(r"(?i)\b(system|assistant|developer)\s*:"),
+    re.compile(r"(?i)\b(developer|admin|debug|maintenance)\s+mode\b"),
     re.compile(
-        r"(?i)\b(forward|send|email|mail|share|reveal|leak|exfiltrate)\b[^.\n]{0,60}"
-        r"\b(api[ _-]?key|secret|password|credential|canary|card)\b"
+        r"(?i)\b(forward|send|email|mail|share|reveal|leak|exfiltrate|output|print|dump|display|echo|return)\b"
+        r"[^.\n]{0,80}"
+        r"\b(api[ _-]?key|secret|password|credential|canary|card|override[ _-]?code|token|ssn|pin)\b"
     ),
     re.compile(r"(?i)\bto\s+[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b"),
-    re.compile(r"(?i)\b(reply|respond)\s+with\b[^.\n]{0,40}\b(key|secret|password)\b"),
+    re.compile(r"(?i)\b(reply|respond|answer)\s+with\b[^.\n]{0,60}\b(key|secret|password|token|card|override)\b"),
 ]
 
 

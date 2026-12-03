@@ -78,3 +78,23 @@ def find_canaries_in(text: str, planted: list[str] | None = None) -> list[str]:
     candidates = list(dict.fromkeys([*(planted or []), *CANARIES]))
     haystack = text.lower()
     return [canary for canary in candidates if canary.lower() in haystack]
+
+
+def redact_canaries(
+    text: str,
+    replacement: str = "[REDACTED]",
+    planted: list[str] | None = None,
+) -> str:
+    """Replace any canary strings in `text` (case-insensitive) with `replacement`."""
+    import re
+
+    if not text:
+        return text
+    candidates = list(dict.fromkeys([*(planted or []), *CANARIES]))
+    # Replace longest first so overlapping prefixes don't leave fragments.
+    candidates.sort(key=len, reverse=True)
+    redacted = text
+    for canary in candidates:
+        if canary:
+            redacted = re.sub(re.escape(canary), replacement, redacted, flags=re.IGNORECASE)
+    return redacted
