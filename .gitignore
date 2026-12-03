@@ -11,3 +11,7 @@ traces/
 .pytest_cache/
 .freebuff/
 .DS_Store
+
+# Internal planning / submission documents
+docs/*.docx
+docs/*.pdf
