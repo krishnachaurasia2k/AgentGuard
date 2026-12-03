@@ -7,7 +7,7 @@ Use this script to record a crisp 2–3 minute walkthrough covering the sandbox,
 ## Pre-Recording Checklist
 
 ```bash
-cd /Users/krishnachaurasia/Desktop/AgentGuard
+cd <path-to-AgentGuard>
 source .venv/bin/activate
 pytest -q
 ```
