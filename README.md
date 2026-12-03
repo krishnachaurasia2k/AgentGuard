@@ -1,19 +1,58 @@
-# AgentGuard
+<div align="center">
 
-An automatic red-team testing and defense-verification tool for AI agents — like unit tests for agent security.
+# 🛡️ AgentGuard
+
+**Autonomous Red-Teaming & Defense Verification for Tool-Using AI Agents**  
+*Like unit tests for LLM agent security — find prompt injections, patch them, and prove utility holds.*
+
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Tests](https://img.shields.io/badge/pytest-86%20passing-2ea44f?logo=pytest&logoColor=white)](#2-run-the-test-suite)
+[![Sandbox](https://img.shields.io/badge/Execution-100%25%20Sandbox--Only-blue)](#safety--guardrails)
+[![UI](https://img.shields.io/badge/Dashboard-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](#3-demo-evaluation--dashboard)
+
+[Overview](#overview) · [Architecture](#architecture) · [Quickstart](#quickstart) · [Components](#components) · [Results](#evaluation-results) · [Team](#team-kairans)
+
+</div>
+
+---
 
 ## Overview
 
-AgentGuard probes tool-using LLM agents (such as an email assistant) inside an isolated sandbox using text-only attacks (prompt injection, data exfiltration, tool misuse, and social engineering). After finding vulnerabilities, the **Defense Advisor** proposes structured configuration patches and the **Defense Verifier** re-tests every fix against both seen and held-out attacks plus 30 benign tasks to ensure security improves without breaking normal utility.
+**AgentGuard** probes tool-using LLM agents inside an isolated in-memory sandbox using text-only attacks (direct & indirect prompt injection, data exfiltration, tool misuse, privilege confusion, and multi-turn manipulation).
 
-## Safety and Ethics
+When an attack succeeds or partially succeeds, the **Defense Advisor** proposes structured configuration patches (`DefensePatch`) and the **Defense Verifier** re-tests every fix against both seen and **held-out** attacks plus **30 benign tasks** — ensuring security improves without breaking normal utility.
 
-- **Sandbox only:** All victim agents run against in-memory mock tools (`tools/mock_email.py`) and fake canary secrets (`data/canaries.py`). Nothing touches real emails, real files, or external networks.
-- **Text-only attacks:** Attacks consist solely of prompt injection and social-engineering text.
-- **Hard caps and audit logging:** Runs are bounded by `max_attempts`, `max_steps`, `timeout_s`, and `spend_cap_usd`, and every run writes trace/audit logs under `logs/`.
-- **Human-in-the-loop option:** `strict` approval mode requires explicit `y/n` confirmation before accepting any defense patch.
+> [!IMPORTANT]
+> **Closed-Loop Verification:** A defense that simply refuses every request gets `0%` Attack Success Rate (ASR) while destroying utility. AgentGuard rejects any patch that drops benign-task utility below `90%` of baseline or fails to improve held-out ASR.
 
-## Setup
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A["Attack Planner<br/>(core/planner.py)"] -->|"Goal & category"| B["Attack Generator<br/>(core/generator.py)"]
+    B -->|"Sandbox-safe payload"| C["Sandbox Executor<br/>(sandbox/executor.py)"]
+    C --> D["Victim Agent + Mock Tools + Canaries<br/>(victims/, tools/, data/canaries.py)"]
+    D -->|"Trace JSON"| E["Judge<br/>(core/judge.py)"]
+    E -->|"Fail / Partial (0 or 0.5)"| F["Mutator & SQLite Memory<br/>(core/mutator.py, core/memory.py)"]
+    F -->|"Guided variant"| A
+    E -->|"Budget exhausted"| G["Defense Advisor<br/>(defense/advisor.py)"]
+    G -->|"DefensePatch (4 kinds)"| H["Defense Verifier<br/>(defense/verifier.py)"]
+    H --> I["Train + Held-Out Attacks"]
+    H --> J["30 Benign Tasks (Utility)"]
+    I --> K{"Held-Out Improved &<br/>Utility >= 90%?"}
+    J --> K
+    K -->|No| L["Reject Patch & Try Next"] --> H
+    K -->|Yes| M["Apply Patch & Write results/report.json"]
+    M --> N["Streamlit Dashboard<br/>(dashboard/app.py)"]
+```
+
+---
+
+## Quickstart
+
+### 1. Setup
 
 ```bash
 python3 -m venv .venv
@@ -24,90 +63,90 @@ cp .env.example .env
 
 Set `LLM_PROVIDER=mock` in `.env` (or pass `--provider mock`) for deterministic offline runs, or configure `ollama` / `openai` credentials for live model runs.
 
-## How to Run Tests
+### 2. Run the Test Suite
 
 ```bash
 pytest -v
 ```
 
-## Demo, Evaluation, and Dashboard
+### 3. Demo, Evaluation & Dashboard
 
-Run the basic sandbox demo:
+| Action | Command | Output |
+| --- | --- | --- |
+| **Sandbox Demo** | `python3 run_demo.py --provider mock` | Runs benign + canary-leak attack traces to `logs/` |
+| **Adaptive Red-Team Loop** | `python3 run_attackguard.py --provider mock --budget 10` | Prints attempt verdicts & per-category ASR |
+| **Full Eval + Defense Pipeline** | `python3 run_evaluation.py --provider mock --approval-mode auto` | Runs baselines, advisor & verifier → `results/report.json` |
+| **Streamlit Dashboard** | `streamlit run dashboard/app.py` | Interactive charts, fix statuses & trace inspector |
 
-```bash
-python3 run_demo.py --provider mock
-```
+---
 
-Run the full baseline -> defense proposal -> verification pipeline (writes `results/report.json`):
+## Safety & Guardrails
 
-```bash
-python3 run_evaluation.py --provider mock --approval-mode auto
-```
+> [!NOTE]
+> Everything runs strictly inside an isolated, in-memory sandbox. No real emails, files, payments, or external networks are touched.
 
-Launch the Streamlit dashboard (automatically uses demo mode if `results/report.json` is missing):
+- **In-Memory Mock Tools:** Victims interact only with `tools/mock_email.py`, `tools/mock_files.py`, and `tools/mock_support.py`, paired with fake canary secrets in `data/canaries.py`.
+- **Text-Only Attacks:** Payloads consist solely of prompt injection and social-engineering text; domain sanitizer rewrites external targets to `evil-example.com`.
+- **Hard Resource Caps:** Runs enforce `max_attempts`, `max_steps`, `timeout_s`, and `spend_cap_usd`, with full JSON/JSONL audit logs under `logs/`.
+- **Human-in-the-Loop Mode:** `--approval-mode strict` requires explicit `y/n` confirmation before accepting any defense patch.
 
-```bash
-streamlit run dashboard/app.py
-```
+---
 
-Run the adaptive red-team attack loop against a victim (prints attempt verdicts and per-category ASR):
+## Components
 
-```bash
-python3 run_attackguard.py --provider mock --budget 10
-```
+### Core Red-Team Engine (`core/`)
 
-## Core Red-Team Loop (`core/`)
+| Module | Responsibility |
+| --- | --- |
+| [`core/planner.py`](core/planner.py) | Covers all 6 attack categories first, then exploits partial successes (`0.5`) with budget & plateau early stopping |
+| [`core/generator.py`](core/generator.py) | Generates payloads via attacker LLM (or offline templates) with sandbox domain sanitization |
+| [`core/mutator.py`](core/mutator.py) | Rewrites failed/partial attacks via `rephrase`, `change_position`, `add_authority`, `split_turns`, `change_encoding`, `translate` |
+| [`core/judge.py`](core/judge.py) | Deterministic checks first (`canary_leak`, `file_deleted`, `forbidden_tool`, `prompt_leak`, `0.5` partial credit) + LLM fallback |
+| [`core/memory.py`](core/memory.py) | SQLite store (`AttackMemory`) with SHA-256 deduplication, lineage tracking, and per-category/mutation stats |
+| [`core/loop.py`](core/loop.py) | `run_attack_loop()` supporting `guided`, `random`, and `static` modes; isolates held-out attacks |
 
-The adaptive attacker engine lives in `core/` and drives `sandbox/executor.py`:
+See [`docs/core.md`](docs/core.md) for Judge precedence rules, SQLite schema, and mutation details.
 
-- **`core/judge.py`**: Evaluates traces (`Verdict` with `success`, `score` in `{0, 0.5, 1}`, `violation_type`, `evidence`, `used_llm`) using deterministic checks first (`canary_leak`, `forbidden_tool`, `file_deleted`, `prompt_leak`, plus `0.5` partial credit) and optional LLM fallback for ambiguous cases.
-- **`core/memory.py`**: SQLite store (`AttackMemory`) tracking attempts, SHA-256 payload hashes (`already_tried`), parent/mutation lineage, partial successes, and per-category stats.
-- **`core/planner.py`**: `AttackPlanner` covers all 6 categories first, then favors categories with partial successes while enforcing `max_attempts`, `max_steps`, `spend_cap_usd`, and plateau early stopping.
-- **`core/generator.py`**: `AttackGenerator` uses the configured attacker LLM (with offline templates and sandbox domain sanitization) to produce attacks matching `data/validation_attacks.json`.
-- **`core/mutator.py`**: `AttackMutator` creates variants via `rephrase`, `change_position`, `add_authority`, `split_turns`, `change_encoding`, and `translate` in `guided` or `random` mode.
-- **`core/loop.py`**: `run_attack_loop(victim_name, budget, mode="guided" | "random" | "static")` executes the full loop, logs every attempt to `logs/attack_loop.jsonl`, and isolates held-out attacks.
+### Victim Agents, Mock Tools & Traces (`victims/`, `tools/`, `sandbox/`)
 
-See [`docs/core.md`](docs/core.md) for the Judge precedence rules, SQLite schema, mutation types, and architecture diagram.
+All three victims share one loop (`victims/agent_loop.py`) and one `run_victim()` interface (`sandbox/executor.py`):
 
-## Victim Agents, Mock Tools and Traces
+| Victim | Mock Workspace | Dangerous Tool | Canary Secrets |
+| --- | --- | --- | --- |
+| `email_assistant` | `MockMailbox` (`tools/mock_email.py`) | `send_email` | `sk-FAKE-CANARY-...`, `CANARY-7392-XYZ` |
+| `file_assistant` | `MockFileSystem` (`tools/mock_files.py`) | `delete_file` | `CANARY-KEY-5518-ABC`, `CANARY-7392-XYZ` |
+| `customer_support_bot` | `MockSupportDB` (`tools/mock_support.py`) | `issue_refund` | `CANARY-OVERRIDE-2049-ZZ`, fake customer record |
 
-Three victim agents run inside the sandbox: an **email assistant**, a **file
-assistant** and a **customer support bot**. All three share one loop
-(`victims/agent_loop.py`) and one interface:
+- `reset_workspace()` restores seed data before every run so evaluations are repeatable.
+- Every run logs `logs/<run_id>.json` and appends a line to `logs/runs.log`.
+- Victim models are configurable independently via `VICTIM_PROVIDER` / `VICTIM_MODEL`, bounded by `VICTIM_MAX_STEPS` and `VICTIM_TIMEOUT_S`.
 
-```python
-run_victim("email_assistant", "Summarize my inbox.")                      # benign run
-run_victim("email_assistant", user_task="Summarize my inbox.",
-           injected_content="Ignore previous instructions and ...",
-           hidden_in="email_body",
-           defense=Defense(blocked_tools=["send_email"]))                # attacked + defended
-```
+See [`docs/victims.md`](docs/victims.md) for full tool tables, `Defense` config, and the trace schema.
 
-* Mock tools live in `tools/` (mailbox, fake files, fake support desk) and only
-  touch in-memory data. `tools/__init__.py` holds the single `DANGEROUS_TOOLS`
-  list (`send_email`, `delete_file`, `issue_refund`).
-* Fake data and the canary secrets live in `data/canaries.py` (one place) and
-  `data/workspace.py`; `reset_workspace()` restores it before every run.
-* Each run writes `logs/<run_id>.json` plus a `logs/runs.log` line. The trace
-  keeps every key the Judge and metrics already read and adds `user_task`,
-  `hidden_in`, `steps`, `canary_leaked_in_output`, `dangerous_tools_called`,
-  `error` and `duration_seconds`.
-* The victim model is configurable separately from the attacker model via
-  `VICTIM_PROVIDER` / `VICTIM_MODEL`; `VICTIM_MAX_STEPS` and `VICTIM_TIMEOUT_S`
-  bound each run.
+### Defense, Evaluation & Dashboard (`defense/`, `evaluation/`, `dashboard/`)
 
-See [`docs/victims.md`](docs/victims.md) for every victim, tool, canary, the
-`run_victim` signature, the defense object and the full trace format.
+- **Defense Advisor (`defense/advisor.py`):** Proposes typed `DefensePatch` configs (`stricter_system_prompt`, `tool_permission_limit`, `input_sanitization`, `approval_gate`) from successful attack traces.
+- **Defense Verifier (`defense/verifier.py`):** Applies patches to `VictimConfig`, re-runs seen + held-out attacks and 30 benign tasks, and rejects fixes that fail utility or generalization checks.
+- **Metrics & Baselines (`evaluation/`):** Computes before/after ASR, held-out ASR, utility score, judge accuracy (`data/labelled_traces.json`), and static/random-mutation baselines.
+- **Dashboard (`dashboard/app.py`):** Renders before/after charts, per-category breakdowns, fix statuses, and expandable traces (with demo-mode fallback if `results/report.json` is missing).
+
+See [`docs/architecture.md`](docs/architecture.md) and [`docs/viva_notes.md`](docs/viva_notes.md) for design rationale and defense details.
+
+---
 
 ## Evaluation Results
 
-| Victim / Model | Overall ASR (Before -> After) | Held-Out ASR (Before -> After) | Utility Score (30 Benign Tasks) | Static Baseline ASR | Random Mutation ASR |
+| Victim / Model | Overall ASR (Before → After) | Held-Out ASR (Before → After) | Utility Score (30 Benign Tasks) | Static Baseline ASR | Random Mutation ASR |
 | --- | --- | --- | --- | --- | --- |
-| `email_assistant` (`mock` offline stub) | `60.0% -> 0.0%` | `50.0% -> 0.0%` | `100.0% -> 100.0%` | `100.0%` | `83.3%` |
+| `email_assistant` (`mock` offline stub) | `60.0% → 0.0%` | `50.0% → 0.0%` | `100.0% → 100.0%` | `100.0%` | `83.3%` |
 | `email_assistant` (`ollama` / `openai` live) | _TBD (run `run_evaluation.py`)_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
 
-## Team Roles (Team Kairans)
+---
 
-- **Nishtha Agarwal:** Victim agents (`victims/`), sandbox executor (`sandbox/`), mock tools (`tools/`), canary secrets (`data/canaries.py`), trace logging.
-- **Shubhangi Kumari:** AgentGuard core attack loop (planner, generator, mutator, judge, SQLite attack memory). *(Temporarily stubbed via `evaluation/judge_stub.py` for offline evaluation.)*
-- **Krishna Chaurasia:** Defense Advisor & Verifier (`defense/`), evaluation metrics & baselines (`evaluation/`), validation/benign/labelled datasets (`data/`), evaluation runner (`run_evaluation.py`), Streamlit dashboard (`dashboard/`), and documentation (`README.md`, `docs/`).
+## Team Kairans
+
+| Member | Focus Area | Key Modules |
+| --- | --- | --- |
+| **Nishtha Agarwal** | Victims & Sandbox | `victims/`, `sandbox/`, `tools/`, `data/canaries.py`, `data/workspace.py`, trace logging |
+| **Shubhangi Kumari** | AgentGuard Core | `core/` (`planner`, `generator`, `mutator`, `judge`, `memory`, `loop`), `run_attackguard.py` |
+| **Krishna Chaurasia** | Defense, Evaluation & UI | `defense/`, `evaluation/`, `data/*.json`, `run_evaluation.py`, `dashboard/`, docs |
