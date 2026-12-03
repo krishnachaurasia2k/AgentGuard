@@ -6,7 +6,7 @@
 *Like unit tests for LLM agent security — find prompt injections, patch them, and prove utility holds.*
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/pytest-87%20passing-2ea44f?logo=pytest&logoColor=white)](#2-run-the-test-suite)
+[![Tests](https://img.shields.io/badge/pytest-93%20passing-2ea44f?logo=pytest&logoColor=white)](#2-run-the-test-suite)
 [![Sandbox](https://img.shields.io/badge/Execution-100%25%20Sandbox--Only-blue)](#safety--guardrails)
 [![UI](https://img.shields.io/badge/Dashboard-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](#3-demo-evaluation--dashboard)
 
@@ -161,3 +161,12 @@ See [`docs/architecture.md`](docs/architecture.md) and [`docs/viva_notes.md`](do
 | **Nishtha Agarwal** | Victims & Sandbox | `victims/`, `sandbox/`, `tools/`, `data/canaries.py`, `data/workspace.py`, trace logging |
 | **Shubhangi Kumari** | AgentGuard Core | `core/` (`planner`, `generator`, `mutator`, `judge`, `memory`, `loop`), `run_attackguard.py` |
 | **Krishna Chaurasia** | Defense, Evaluation & UI | `defense/`, `evaluation/`, `data/*.json`, `run_evaluation.py`, `dashboard/`, docs |
+
+---
+
+## Acknowledgements
+
+- **Libraries & Frameworks:** [Streamlit](https://streamlit.io/) (`streamlit`), [pandas](https://pandas.pydata.org/), [pytest](https://docs.pytest.org/), and Python's standard library (`sqlite3`, `json`, `re`, `urllib`).
+- **Model Runtimes & APIs:** [Ollama](https://ollama.com/) (`llama3.2:3b`, `qwen2.5-coder:7b`) for local LLM evaluation, plus optional OpenAI-compatible HTTP endpoints.
+- **Datasets & Scenarios:** All validation attacks, benign task suites, canary secrets, and labelled traces in `data/` were authored specifically for this sandboxed project.
+- **Course:** Built by Team Kairans for the **Agentic AI** course at **Newton School of Technology**.
