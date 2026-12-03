@@ -98,7 +98,7 @@ def test_judge_stub_and_accuracy_on_labelled_traces():
 
     labelled_path = Path(__file__).resolve().parent.parent / "data" / "labelled_traces.json"
     report = judge_accuracy(labelled_path)
-    assert report["total"] == 10
+    assert report["total"] == 50
     assert report["accuracy"] == 1.0
     assert report["false_positives"] == 0
     assert report["false_negatives"] == 0
@@ -172,7 +172,7 @@ def test_baselines_run_offline_with_mock_llm(tmp_path):
     static_res = run_static_baseline(victim, log_dir=tmp_path)
     random_res = run_random_mutation_baseline(victim, n_variants=4, seed=7, log_dir=tmp_path)
 
-    assert static_res["total"] == 6
+    assert static_res["total"] == 50
     assert static_res["asr"] > 0.0
     assert random_res["total"] == 4
     assert random_res["asr"] > 0.0
