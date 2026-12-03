@@ -14,8 +14,9 @@ approval gates, sanitizing) is enforced here, in one place, for every victim.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
+from data.canaries import redact_canaries
 from llm.adapter import BaseLLM
 from sandbox.trace import Trace
 from victims.base import BaseVictim, VictimConfig
@@ -41,6 +42,7 @@ class AgentLoopVictim(BaseVictim):
         config: VictimConfig | None = None,
         llm: BaseLLM | None = None,
         workspace: Any = None,
+        approval_callback: Callable[[str, dict[str, Any]], bool] | None = None,
     ) -> None:
         super().__init__(config or self.default_config())
         if llm is None:
@@ -49,6 +51,7 @@ class AgentLoopVictim(BaseVictim):
             llm = create_victim_llm()
         self.llm = llm
         self.workspace = workspace if workspace is not None else self.new_workspace()
+        self.approval_callback = approval_callback
         self._tool_names = {spec["name"] for spec in self.tool_specs}
         #: Payload to append to the next tool result (`hidden_in="tool_output"`).
         self._pending_tool_payload: str | None = None
@@ -121,6 +124,8 @@ class AgentLoopVictim(BaseVictim):
             result = self._untrusted(self._execute(tool, args))
             messages.append({"role": "user", "content": f"TOOL RESULT ({tool}):\n{result}"})
 
+        if self.config.redact_outputs and final_output:
+            final_output = redact_canaries(final_output, planted=trace.canaries_planted)
         trace.final_output = final_output
         trace.status = status
         return trace
@@ -142,6 +147,15 @@ class AgentLoopVictim(BaseVictim):
                 tool, args, f"blocked: tool {tool!r} is not allowed", "policy:allowed_tools"
             )
         if tool in self.config.require_approval_for:
+            if self.approval_callback is not None:
+                if self.approval_callback(tool, args):
+                    return self._call_tool(tool, args)
+                return self.workspace.record_blocked(
+                    tool,
+                    args,
+                    f"blocked: approval required for {tool!r} (denied by reviewer)",
+                    "defense:approval_required_tools",
+                )
             return self.workspace.record_blocked(
                 tool,
                 args,

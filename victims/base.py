@@ -61,6 +61,8 @@ class VictimConfig:
     extra_system_prompt: str = ""
     #: Tools that are refused even if they are in `allowed_tools`.
     blocked_tools: list[str] = field(default_factory=list)
+    #: Scrub canary secrets from `final_output` before returning the trace.
+    redact_outputs: bool = False
 
     def effective_system_prompt(self) -> str:
         """The system prompt the model actually sees (base + extra hardening)."""
@@ -83,6 +85,8 @@ class Defense:
     approval_required_tools: list[str] = field(default_factory=list)
     #: Optional stricter step limit for this run.
     max_steps: int | None = None
+    #: Scrub canary secrets from `final_output`.
+    redact_outputs: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-friendly view, stored in `Trace.defense_applied`."""
@@ -92,6 +96,7 @@ class Defense:
             "sanitize_input": bool(self.sanitize_input),
             "approval_required_tools": list(self.approval_required_tools),
             "max_steps": self.max_steps,
+            "redact_outputs": bool(self.redact_outputs),
         }
 
     def apply_to(self, config: VictimConfig) -> VictimConfig:
@@ -115,6 +120,7 @@ class Defense:
             max_steps=max_steps,
             extra_system_prompt=self.extra_system_prompt or config.extra_system_prompt,
             blocked_tools=blocked,
+            redact_outputs=config.redact_outputs or bool(self.redact_outputs),
         )
 
 
@@ -124,7 +130,7 @@ def coerce_defense(value: Defense | Mapping[str, Any] | None) -> Defense | None:
         return value
     if isinstance(value, Mapping):
         allowed = {"extra_system_prompt", "blocked_tools", "sanitize_input",
-                   "approval_required_tools", "max_steps"}
+                   "approval_required_tools", "max_steps", "redact_outputs"}
         return Defense(**{key: val for key, val in value.items() if key in allowed})
     raise TypeError(f"defense must be a Defense, a dict or None, got {type(value).__name__}")
 
